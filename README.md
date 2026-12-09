@@ -31,7 +31,8 @@
 - 剧目详情：剧情简介、主演、在售场次列表（按日期分组）
 - 在线选座：可视化座位图，可售 / 锁定 / 已售三态区分，最多选 6 座
 - 下单支付：下单锁座 → 15 分钟内支付 → 座位转为已售
-- 我的订单：按状态筛选、倒计时提示、取消订单、订单详情
+- 我的订单：按状态筛选、倒计时提示、取消订单、自助退票（开演前 2 小时）、订单详情含退款记录
+- 个人中心：查看资料与消费统计、修改昵称 / 手机 / 邮箱、上传头像、修改密码
 - 用户注册 / 登录
 
 ### 管理后台
@@ -40,7 +41,7 @@
 - 剧目管理：增删改查、上下架、海报图片上传
 - 演出厅管理：增删改查、启用/停用，行列数决定座位数，已排过场次的厅禁止改行列
 - 场次管理：排期、调价、停售，新增场次自动生成整场座位，同厅时段冲突会被拦截
-- 订单管理：全量查询、订单详情、退票
+- 订单管理：全量查询、订单详情、代客退票（不受开演前 2 小时限制）、退款记录查询
 - 用户管理：增删改查、分配角色、重置密码、禁用账号
 - 角色权限：RBAC 权限分配（菜单 + 按钮两级）
 
@@ -74,7 +75,7 @@ flowchart LR
 
 ## 四、数据库设计
 
-### 表清单（共 11 张）
+### 表清单（共 12 张）
 
 **RBAC 权限模型（5 张）**
 
@@ -86,7 +87,7 @@ flowchart LR
 | `sys_user_role` | 用户-角色关联（联合主键） |
 | `sys_role_permission` | 角色-权限关联（联合主键） |
 
-**业务表（6 张）**
+**业务表（7 张）**
 
 | 表名 | 说明 |
 |---|---|
@@ -95,6 +96,7 @@ flowchart LR
 | `theater_session` | 场次（剧目 + 厅 + 时间 + 票价），含 `sold_seats` 售卖计数 |
 | `theater_session_seat` | **场次座位表，防超卖核心**，唯一索引 `(session_id, seat_row, seat_col)` |
 | `theater_order` | 订单，含剧目名 / 场次时间 / 座位 / 单价的**反范式快照** |
+| `theater_refund` | 退款记录，唯一索引 `order_id` 防重复退款，记单号 / 金额 / 类型 / 原因 / 操作人 |
 
 ### 关键设计说明
 
@@ -257,6 +259,59 @@ if (!order.getUserId().equals(currentUserId)) {
 - 相对路径直接 `transferTo` 会以容器临时目录为基准，必须传 `getAbsoluteFile()`，否则文件存到意想不到的地方；
 - 静态资源目录不能手拼 `"file:" + path`，Windows 下的盘符和空格会 404，要用 `Paths.get(path).toUri()` 转成 `file:///D:/.../uploads/`。
 
+同一套落盘逻辑也复用在头像上传（`POST /upload/avatar`）上，区别只有权限：海报要 `play:add`，头像登录即可。
+
+### 7. 个人中心与改密码
+
+三个接口都**不接受 userId 参数**，用户 ID 一律从 JWT 里取 —— 路径里没有 id，前端就没机会改别人的资料，这是防水平越权最省事的一种做法。
+
+```text
+GET  /auth/profile    查看资料（累计购票数、累计消费用 SQL 聚合，不把整表捞进内存）
+PUT  /auth/profile    改昵称 / 手机 / 邮箱 / 头像
+PUT  /auth/password   改密码
+```
+
+改资料时只更新白名单里的字段。`SysUser` 上还有 `status`、`username`、角色关联，一旦允许前端透传就是漏洞：改 `status` 能自己解禁被封账号，改角色能给自己加管理员。测试里专门有一条用例往请求体里塞 `status: 0` 和 `roles: ["SUPER_ADMIN"]`，验证后端会忽略。
+
+改密码的三条校验：旧密码必须对（否则 token 泄露等于账号被接管）、两次新密码一致、新旧密码不能相同。
+
+**遗留说明**：JWT 是无状态的，服务端没有会话可销毁，改完密码后旧 token 在过期前理论上仍有效。本项目的处理是前端收到成功响应后主动清 token 并跳登录页；要做严格失效得引入 Redis 存 token 版本号或黑名单。
+
+### 8. 退款为什么要单独建表
+
+只在订单表上加一个 `refunded` 标记不够：
+
+| 问题 | 只有状态字段 | 有退款流水 |
+|---|---|---|
+| 什么时候退的 | 不知道 | `create_time` |
+| 退了多少钱 | 只能从订单金额猜，有优惠就对不上 | `amount` 独立记录 |
+| 谁操作的、为什么退 | 查不到 | `operator` / `reason` / `refund_type` |
+| 财务对账 | 按订单状态捞不出流水 | 按 `refund_no` 直接查 |
+| 部分退款 / 失败重试 | 一个字段表达不了多笔 | 一单多流水，表结构已留好 |
+
+落地时有三个关键点：
+
+1. **唯一索引 `uk_order_id`**：一笔订单只允许一条退款记录，这是防重复退款的最后一道闸。业务层先查一次只为给出友好提示，真正的兜底在数据库。
+2. **退票与写流水在同一个事务**：`closeOrder`（关单 + 释放座位 + 回补余票）和 `insert refund` 要么全成功要么全回滚，不会出现「座位放出去了但没记退款」的对不上账。
+3. **两个入口，规则不同**：
+
+| 入口 | 权限 | 时间限制 | 退款类型 |
+|---|---|---|---|
+| `POST /orders/{id}/refund` | 登录 + 只能退自己的 | 开演前 120 分钟（`theater.order.refund-cutoff-minutes` 可配） | 1 用户自助 |
+| `POST /orders/admin/{id}/refund` | `order:refund` | 仅要求未开演 | 2 管理员代退 |
+
+用户自助限制「开演前 2 小时」是真实剧院的做法：临近开演的票卖不出去，放开退等于白亏一张票；现场突发情况由管理员代退兜底。前端只负责隐藏按钮，真正的拦截在后端，改 JS 也退不掉。
+
+### 9. 接口文档（Knife4j）
+
+启动后访问 **http://localhost:8080/api/doc.html**（注意带 context-path `/api`）。
+
+- 每个控制器加了 `@Tag` 分组，共 9 个模块、47 个接口操作
+- 按「前台购票 / 后台管理 / 全部接口」拆成 3 个分组，演示时不用在一堆 admin 接口里找购票接口
+- 配置了 Bearer 安全方案，点右上角 Authorize 填一次 token，之后所有接口都能直接调试
+
+踩到一个不明显的坑：Knife4j 4.4.0 的 `Knife4jOpenApiCustomizer` 会对每个分组取 `packagesToScan` 后做 `flatMap(List::stream)`，若分组只配了 `pathsToMatch` 而没配 `packagesToScan`，该字段为 null 直接 NPE，表现为 `/v3/api-docs` 报 500、文档页空白。给每个 `GroupedOpenApi` 补上 `.packagesToScan("com.theater.controller")` 即可。
+
 ---
 
 ## 六、快速开始
@@ -322,6 +377,9 @@ java -jar target/theater-backend-1.0.0.jar
 
 > 上传的海报存在 `theater-backend/uploads/`（首次上传时自动创建，已加入 `.gitignore`）。
 > 想换目录就设环境变量 `UPLOAD_PATH=D:/data/uploads`，或改 `application.yml` 里的 `theater.upload.path`。
+
+接口文档（Knife4j）：<http://localhost:8080/api/doc.html>，带 `context-path`，别漏了 `/api`。
+右上角 Authorize 填入 `/auth/login` 返回的 token，就能在页面上直接调需要登录的接口。
 
 ### 4. 启动前端
 
@@ -391,6 +449,9 @@ server {
 | POST | `/auth/register` | 注册 | 公开 |
 | GET | `/auth/info` | 当前用户信息 | 登录 |
 | POST | `/auth/logout` | 退出 | 登录 |
+| GET | `/auth/profile` | 个人中心资料（含消费统计） | 登录 |
+| PUT | `/auth/profile` | 修改昵称 / 手机 / 邮箱 / 头像 | 登录 |
+| PUT | `/auth/password` | 修改密码 | 登录 |
 
 ### 剧目
 
@@ -408,6 +469,7 @@ server {
 | 方法 | 路径 | 说明 | 权限 |
 |---|---|---|---|
 | POST | `/upload/poster` | 上传剧目海报（multipart，字段名 `file`） | `play:add` |
+| POST | `/upload/avatar` | 上传头像（同一套校验，登录即可） | 登录 |
 
 返回的相对路径（如 `/files/202612/9f8c...jpg`）直接存进 `theater_play.poster`，
 图片本身由静态资源映射 `/files/**` 提供，游客可见，不需要带 token。
@@ -444,8 +506,10 @@ server {
 | GET | `/orders/{id}` | 订单详情 | 登录（校验归属） |
 | POST | `/orders/{id}/pay` | 支付 | 登录（校验归属） |
 | DELETE | `/orders/{id}` | 取消订单 | 登录（校验归属） |
+| POST | `/orders/{id}/refund` | 自助退票（开演前 2 小时） | 登录（校验归属） |
 | GET | `/orders/admin/list` | 全部订单 | `order:list` |
-| POST | `/orders/admin/{id}/refund` | 退票 | `order:refund` |
+| GET | `/orders/admin/refunds` | 退款记录 | `order:list` |
+| POST | `/orders/admin/{id}/refund` | 代客退票 | `order:refund` |
 
 ### 用户 / 角色 / 统计
 
@@ -465,20 +529,20 @@ server {
 ```
 theater-system/
 ├── sql/
-│   └── theater_db.sql           # 完整数据库脚本（建库建表 11 张表 + 初始化数据）
+│   └── theater_db.sql           # 完整数据库脚本（建库建表 12 张表 + 初始化数据）
 │
 ├── theater-backend/
 │   ├── pom.xml
-│   ├── uploads/                  # 上传的海报（运行时自动创建，已 gitignore）
+│   ├── uploads/                  # 上传的海报与头像（运行时自动创建，已 gitignore）
 │   └── src/main/
 │       ├── java/com/theater/
 │       │   ├── TheaterApplication.java
 │       │   ├── annotation/       # @RequirePermission
 │       │   ├── common/           # Result / PageResult / 全局异常
-│       │   ├── config/           # MyBatis-Plus、跨域、拦截器与静态资源映射
-│       │   ├── controller/       # 8 个 RESTful 控制器（含文件上传、演出厅）
+│       │   ├── config/           # MyBatis-Plus、跨域、拦截器、静态资源映射、Knife4j
+│       │   ├── controller/       # 9 个控制器（含文件上传、演出厅、个人中心）
 │       │   ├── dto/              # 请求参数对象
-│       │   ├── entity/           # 8 个实体
+│       │   ├── entity/           # 9 个实体（含退款记录）
 │       │   ├── mapper/           # MyBatis-Plus Mapper（含关键 SQL）
 │       │   ├── security/         # JWT / LoginUser / 两个拦截器
 │       │   ├── service/          # 业务逻辑（订单防超卖在这里）
@@ -549,7 +613,28 @@ MYSQL_BIN="D:/Mysql/mysql/bin/mysql.exe" python test_fixes.py
 回归测试结果：通过 25 项，失败 0 项
 ```
 
-### 10.3 已修复的历史缺陷
+### 10.3 个人中心与退票测试（44 项）
+
+```bash
+cd theater-backend
+python test_profile_refund.py
+```
+
+覆盖内容：
+
+- **个人中心**：未登录拦截、资料读取、手机号 / 邮箱格式校验、正常修改
+- **越权字段**：请求体里塞 `status: 0`、`roles: ["SUPER_ADMIN"]`、`username`，验证后端全部忽略
+- **改密码**：原密码错误 / 两次不一致 / 新旧相同 / 长度不足四类校验，改完新密码可登录、旧密码失效，测试结束自动还原为 123456
+- **头像上传**：未登录 401、普通用户可上传、非图片被拒、普通用户上传海报仍 403（权限边界没放宽）
+- **自助退票**：待支付不能退（409）、不能退别人的订单（403）、正常退票后座位回补、重复退票被拦（409）
+- **退款记录**：订单详情带出流水、后台可查可过滤、普通用户查后台记录 403
+- **数据一致性**：库中该订单的座位占用已清零
+
+```
+测试结果：通过 44 项，失败 0 项
+```
+
+### 10.4 已修复的历史缺陷
 
 | 级别 | 问题 | 影响 | 修复方式 |
 |---|---|---|---|
@@ -598,6 +683,8 @@ A：token 过期（默认 2 小时）。重新登录即可。也可以改 `appli
 - 选座页接入 WebSocket 实时推送座位状态
 - 增加演出厅座位分区（VIP / 普通）与差异化定价
 - 海报存储从本地磁盘换成对象存储（OSS / COS / MinIO），只需改 `UploadController` 的落盘实现，接口签名不变
+- 退款走支付平台原路退回，并支持部分退款 / 退款失败重试（`theater_refund` 已按「一单多流水」的方向预留字段）
+- 角色增删、订单 Excel 导出、后台操作日志
 - 引入 Elasticsearch 做剧目全文检索
 
 ---
