@@ -43,8 +43,8 @@ public interface TheaterSessionSeatMapper extends BaseMapper<TheaterSessionSeat>
      * <p>
      * 注意 status IN (1, 2)：
      * 1 是「待支付锁定」，2 是「已售」。退票退的是已支付订单，
-     * 它的座位是 status = 2，如果只写 status = 1，退票就只改了订单状态、
-     * 座位永远锁死在已售，余票也不会回补 —— 这是实际踩过的坑。
+     * 它的座位是 status = 2，如果只写 status = 1，退票就只改了订单状态，
+     * 座位会一直停留在已售，余票也无法回补。
      */
     @Update("UPDATE theater_session_seat " +
             "SET status = 0, order_id = NULL, lock_expire_time = NULL " +

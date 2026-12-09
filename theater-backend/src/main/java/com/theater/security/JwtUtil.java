@@ -16,7 +16,7 @@ import java.util.Date;
  * 为什么用 JWT 而不用 Session：
  * 服务端无状态，天然支持多实例部署，横向扩容不用做 session 共享。
  * <p>
- * 注意 JWT 的局限（面试常问）：签发后无法主动作废，payload 只是 Base64 不是加密。
+ * 注意 JWT 的局限：签发后无法主动作废，payload 只是 Base64 不是加密。
  * 所以 token 里只放 userId、username，绝不放密码等敏感信息。
  */
 @Slf4j

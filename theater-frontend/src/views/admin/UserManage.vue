@@ -272,6 +272,8 @@ async function save() {
       }
       dialogVisible.value = false
       load()
+    } catch (e) {
+      /* 保存失败提示已由请求拦截器弹出，保留对话框供修改 */
     } finally {
       saving.value = false
     }

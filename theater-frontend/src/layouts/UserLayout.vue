@@ -46,7 +46,6 @@
 
     <footer class="footer">
       <div>星光剧院 · 在线票务系统</div>
-      <div class="footer-sub">SpringBoot + Vue3 全栈演示项目 · 课程设计作品</div>
     </footer>
   </div>
 </template>
@@ -221,11 +220,5 @@ watch(() => route.fullPath, loadUnpaid)
   font-size: 13px;
   border-top: 1px solid #eef3fa;
   background: #fff;
-}
-
-.footer-sub {
-  margin-top: 5px;
-  font-size: 12px;
-  color: #b6c2d2;
 }
 </style>
