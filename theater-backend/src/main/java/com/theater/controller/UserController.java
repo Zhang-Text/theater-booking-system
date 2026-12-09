@@ -1,5 +1,6 @@
 package com.theater.controller;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.theater.annotation.RequirePermission;
 import com.theater.common.PageResult;
 import com.theater.common.Result;
@@ -20,6 +21,7 @@ import javax.validation.Valid;
 @RestController
 @RequestMapping("/admin/users")
 @RequiredArgsConstructor
+@Tag(name = "用户管理（后台）", description = "后台用户维护与重置密码")
 public class UserController {
 
     private final UserService userService;

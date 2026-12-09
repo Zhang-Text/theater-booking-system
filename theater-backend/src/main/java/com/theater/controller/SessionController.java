@@ -1,5 +1,6 @@
 package com.theater.controller;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.theater.annotation.RequirePermission;
 import com.theater.common.PageResult;
 import com.theater.common.Result;
@@ -19,6 +20,7 @@ import java.util.List;
  */
 @RestController
 @RequiredArgsConstructor
+@Tag(name = "场次与座位", description = "前台场次查询、座位图；后台排期管理")
 public class SessionController {
 
     private final SessionService sessionService;

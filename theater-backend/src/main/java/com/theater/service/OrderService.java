@@ -50,9 +50,19 @@ public class OrderService {
     private final TheaterSessionSeatMapper seatMapper;
     private final TheaterPlayMapper playMapper;
     private final TheaterHallMapper hallMapper;
+    private final TheaterRefundMapper refundMapper;
 
     @Value("${theater.order.pay-timeout-seconds:900}")
     private Long payTimeoutSeconds;
+
+    /**
+     * 用户自助退票截止时间：开演前多少分钟停止自助退票
+     * <p>
+     * 真实剧院都这么限制 —— 临近开演的座位已经卖不出去了，
+     * 放开退等于让剧院白亏一张票。想退只能看管理员是否同意代退。
+     */
+    @Value("${theater.order.refund-cutoff-minutes:120}")
+    private Long refundCutoffMinutes;
 
     private static final int MAX_TICKETS_PER_ORDER = 6;
 
@@ -232,23 +242,90 @@ public class OrderService {
         }
     }
 
-    /** 管理员退票：已支付订单退款并释放座位 */
+    /**
+     * 用户自助退票
+     * <p>
+     * 比管理员退票多两道限制：
+     * 1. 只能退自己的订单（水平越权防护，userId 来自 JWT）
+     * 2. 必须在开演前 N 分钟（默认 120 分钟）申请，临近开演需要联系客服
+     */
     @Transactional(rollbackFor = Exception.class)
-    public void refund(Long orderId) {
+    public void refundByUser(Long orderId, Long userId, String reason) {
+        TheaterOrder order = getOwnOrder(orderId, userId);
+        if (order.getSessionTime() != null) {
+            LocalDateTime deadline = LocalDateTime.now().plusMinutes(refundCutoffMinutes);
+            if (order.getSessionTime().isBefore(deadline)) {
+                throw new BusinessException("距开演不足 " + refundCutoffMinutes
+                        + " 分钟，无法自助退票，请联系客服处理");
+            }
+        }
+        String operator = LoginUser.currentUsername();
+        doRefund(order, TheaterRefund.TYPE_USER, reason, operator);
+    }
+
+    /**
+     * 管理员代客户退票
+     * <p>
+     * 不限制「开演前 N 分钟」—— 现场突发情况（演员生病、观众临时有事）需要管理员兜底。
+     * 但演出已经开始的仍然拒绝，票已经消费掉了。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void refundByAdmin(Long orderId, String reason) {
         TheaterOrder order = orderMapper.selectById(orderId);
         if (order == null) {
             throw new BusinessException("订单不存在");
         }
+        String operator = LoginUser.currentUsername();
+        doRefund(order, TheaterRefund.TYPE_ADMIN, reason, "管理员 " + (operator == null ? "" : operator));
+    }
+
+    /**
+     * 退票的统一实现：校验 → 关闭订单（释放座位、回补余票）→ 写退款流水
+     * <p>
+     * 三步在同一个事务里，任何一步失败都整体回滚，
+     * 不会出现「座位已经放出去了但没记退款」这种对不上账的中间状态。
+     */
+    private void doRefund(TheaterOrder order, int refundType, String reason, String operator) {
         if (order.getStatus() != TheaterOrder.STATUS_PAID) {
+            if (order.getStatus() == TheaterOrder.STATUS_FINISHED) {
+                throw BusinessException.conflict("演出已结束，订单已归档，无法退票");
+            }
             throw BusinessException.conflict("仅已支付订单可以退票，请刷新后重试");
         }
         if (order.getSessionTime() != null && order.getSessionTime().isBefore(LocalDateTime.now())) {
             throw new BusinessException("演出已开始，无法退票");
         }
-        if (!closeOrder(order, TheaterOrder.STATUS_PAID, "管理员退票")) {
+        // 唯一索引 uk_order_id 是最终兜底，这里先查一次给出友好提示，
+        // 避免并发重复提交时把 DuplicateKeyException 抛到用户脸上
+        if (refundMapper.selectByOrderId(order.getId()) != null) {
+            throw BusinessException.conflict("该订单已退款，请勿重复申请");
+        }
+
+        if (!closeOrder(order, TheaterOrder.STATUS_PAID, "退票退款")) {
             throw BusinessException.conflict("订单状态已变化，请刷新后重试");
         }
-        log.info("退票成功 orderNo={} amount={}", order.getOrderNo(), order.getPayAmount());
+
+        TheaterRefund refund = new TheaterRefund();
+        refund.setRefundNo(generateRefundNo());
+        refund.setOrderId(order.getId());
+        refund.setOrderNo(order.getOrderNo());
+        refund.setUserId(order.getUserId());
+        // 实付金额可能为 0（历史脏数据/全额优惠），退款金额以实付为准，不用 total_amount
+        refund.setAmount(order.getPayAmount() == null ? order.getTotalAmount() : order.getPayAmount());
+        refund.setRefundType(refundType);
+        refund.setReason(truncate(reason, 200));
+        refund.setStatus(1);
+        refund.setOperator(truncate(operator, 50));
+        refundMapper.insert(refund);
+
+        log.info("退票成功 orderNo={} 金额={} 类型={} 操作人={}",
+                order.getOrderNo(), refund.getAmount(), refundType, operator);
+    }
+
+    /** 退款记录分页（后台） */
+    public PageResult<TheaterRefund> refundPage(String keyword, Integer refundType, int pageNum, int pageSize) {
+        Page<TheaterRefund> page = new Page<>(pageNum, pageSize);
+        return PageResult.of(refundMapper.selectRefundPage(page, keyword, refundType));
     }
 
     /**
@@ -344,6 +421,8 @@ public class OrderService {
                 throw BusinessException.forbidden("无权查看该订单");
             }
         }
+        // 详情里带上退款记录：已退款的订单前端要显示退款时间、金额、单号
+        order.setRefund(refundMapper.selectByOrderId(orderId));
         return order;
     }
 
@@ -379,6 +458,21 @@ public class OrderService {
         String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS"));
         int seq = Math.floorMod(ORDER_SEQ.getAndIncrement(), 10000);
         return "TH" + time + String.format("%04d", seq);
+    }
+
+    /** 退款单号：RF + 毫秒时间戳 + 4 位序号，与订单号同一套规则，财务对账时列宽一致 */
+    private String generateRefundNo() {
+        String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS"));
+        int seq = Math.floorMod(ORDER_SEQ.getAndIncrement(), 10000);
+        return "RF" + time + String.format("%04d", seq);
+    }
+
+    /** 截断超长文本，避免超 VARCHAR 长度导致插入失败 */
+    private String truncate(String text, int maxLength) {
+        if (text == null) {
+            return null;
+        }
+        return text.length() <= maxLength ? text : text.substring(0, maxLength);
     }
 
     /** 统计待支付订单数（前端提示「您有 X 笔订单待支付」） */

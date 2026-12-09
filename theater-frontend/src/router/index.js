@@ -26,6 +26,12 @@ const routes = [
         name: 'myOrders',
         component: () => import('@/views/MyOrders.vue'),
         meta: { title: '我的订单', requiresAuth: true }
+      },
+      {
+        path: 'profile',
+        name: 'profile',
+        component: () => import('@/views/Profile.vue'),
+        meta: { title: '个人中心', requiresAuth: true }
       }
     ]
   },

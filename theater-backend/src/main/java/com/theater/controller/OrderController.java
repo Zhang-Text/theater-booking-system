@@ -1,10 +1,13 @@
 package com.theater.controller;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.theater.annotation.RequirePermission;
 import com.theater.common.PageResult;
 import com.theater.common.Result;
 import com.theater.dto.OrderCreateDTO;
+import com.theater.dto.RefundApplyDTO;
 import com.theater.entity.TheaterOrder;
+import com.theater.entity.TheaterRefund;
 import com.theater.security.LoginUser;
 import com.theater.service.OrderService;
 import lombok.RequiredArgsConstructor;
@@ -28,6 +31,7 @@ import javax.validation.Valid;
 @RestController
 @RequestMapping("/orders")
 @RequiredArgsConstructor
+@Tag(name = "订单与退票", description = "选座下单、支付、取消、用户自助退票、后台退款记录")
 public class OrderController {
 
     private final OrderService orderService;
@@ -76,6 +80,19 @@ public class OrderController {
         return Result.success("订单已取消，座位已释放", null);
     }
 
+    /**
+     * 用户自助退票
+     * <p>
+     * 与后台退票的区别：这里限「开演前 2 小时」且只能退自己的订单。
+     * userId 从 JWT 取，路径里只有订单号，前端改不了别人的订单。
+     */
+    @PostMapping("/{id}/refund")
+    public Result<Void> refundByUser(@PathVariable Long id,
+                                     @RequestBody(required = false) @Valid RefundApplyDTO dto) {
+        orderService.refundByUser(id, LoginUser.currentUserId(), dto == null ? null : dto.getReason());
+        return Result.success("退票成功，票款将在 1-3 个工作日原路退回", null);
+    }
+
     // ---------------- 后台 ----------------
 
     /** 后台订单列表（全部用户） */
@@ -88,11 +105,22 @@ public class OrderController {
         return Result.success(orderService.adminOrders(status, keyword, pageNum, pageSize));
     }
 
-    /** 退票 */
+    /** 后台退款记录列表 */
+    @GetMapping("/admin/refunds")
+    @RequirePermission("order:list")
+    public Result<PageResult<TheaterRefund>> refundList(@RequestParam(defaultValue = "1") int pageNum,
+                                                        @RequestParam(defaultValue = "10") int pageSize,
+                                                        @RequestParam(required = false) String keyword,
+                                                        @RequestParam(required = false) Integer refundType) {
+        return Result.success(orderService.refundPage(keyword, refundType, pageNum, pageSize));
+    }
+
+    /** 管理员代客户退票 */
     @PostMapping("/admin/{id}/refund")
     @RequirePermission("order:refund")
-    public Result<Void> refund(@PathVariable Long id) {
-        orderService.refund(id);
+    public Result<Void> refund(@PathVariable Long id,
+                              @RequestBody(required = false) @Valid RefundApplyDTO dto) {
+        orderService.refundByAdmin(id, dto == null ? null : dto.getReason());
         return Result.success("退票成功，款项将原路退回", null);
     }
 }

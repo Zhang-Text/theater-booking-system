@@ -44,6 +44,9 @@ logs/
 uploads/
 theater-backend/uploads/
 
+# 本地临时截图与调试脚本
+tmp_shot/
+
 # ---------- 本地环境配置 ----------
 .env
 .env.local

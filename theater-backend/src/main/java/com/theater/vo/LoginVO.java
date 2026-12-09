@@ -19,6 +19,9 @@ public class LoginVO {
     private String username;
     private String nickname;
 
+    /** 头像相对路径，前端拼 /api 前缀显示；为空则用昵称首字兜底 */
+    private String avatar;
+
     /** 角色编码 */
     private List<String> roles;
 

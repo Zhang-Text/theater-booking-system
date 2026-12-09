@@ -13,18 +13,22 @@
             我的订单
             <el-badge v-if="unpaidCount > 0" :value="unpaidCount" class="badge" />
           </router-link>
+          <router-link v-if="userStore.isLogin" to="/profile" class="nav-item" :class="{ active: isProfile }">
+            个人中心
+          </router-link>
         </nav>
 
         <div class="right">
           <template v-if="userStore.isLogin">
             <el-dropdown trigger="click" @command="handleCommand">
               <div class="user-chip">
-                <el-avatar :size="30" class="avatar">{{ avatarText }}</el-avatar>
+                <el-avatar :size="30" :src="avatarSrc" class="avatar">{{ avatarText }}</el-avatar>
                 <span class="nickname">{{ userStore.nickname }}</span>
                 <el-icon><ArrowDown /></el-icon>
               </div>
               <template #dropdown>
                 <el-dropdown-menu>
+                  <el-dropdown-item command="profile">个人中心</el-dropdown-item>
                   <el-dropdown-item command="orders">我的订单</el-dropdown-item>
                   <el-dropdown-item v-if="userStore.isAdmin" command="admin" divided>进入后台</el-dropdown-item>
                   <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
@@ -55,6 +59,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
 import { orderApi } from '@/api'
+import { fileUrl } from '@/utils/image'
 
 const route = useRoute()
 const router = useRouter()
@@ -63,7 +68,10 @@ const unpaidCount = ref(0)
 
 const isHome = computed(() => route.path === '/')
 const isOrders = computed(() => route.path === '/orders')
-const avatarText = computed(() => (userStore.nickname || 'U').slice(0, 1))
+const isProfile = computed(() => route.path === '/profile')
+const avatarText = computed(() => (userStore.info?.nickname || userStore.info?.username || 'U').slice(0, 1))
+/** 有头像用图片，没头像回落到首字母（el-avatar 默认插槽） */
+const avatarSrc = computed(() => fileUrl(userStore.info?.avatar) || undefined)
 
 async function loadUnpaid() {
   if (!userStore.isLogin) return
@@ -76,6 +84,7 @@ async function loadUnpaid() {
 }
 
 function handleCommand(cmd) {
+  if (cmd === 'profile') router.push('/profile')
   if (cmd === 'orders') router.push('/orders')
   if (cmd === 'admin') router.push('/admin')
   if (cmd === 'logout') {

@@ -1,11 +1,15 @@
 package com.theater.controller;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.theater.common.Result;
 import com.theater.dto.LoginDTO;
+import com.theater.dto.PasswordUpdateDTO;
+import com.theater.dto.ProfileUpdateDTO;
 import com.theater.dto.RegisterDTO;
 import com.theater.security.LoginUser;
 import com.theater.service.AuthService;
 import com.theater.vo.LoginVO;
+import com.theater.vo.ProfileVO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
@@ -19,6 +23,7 @@ import javax.validation.Valid;
 @RequestMapping("/auth")
 @RequiredArgsConstructor
 @Validated
+@Tag(name = "认证与个人中心", description = "登录、注册；个人资料、修改密码、头像")
 public class AuthController {
 
     private final AuthService authService;
@@ -50,5 +55,29 @@ public class AuthController {
     @PostMapping("/logout")
     public Result<Void> logout() {
         return Result.success("已退出登录", null);
+    }
+
+    // ==================== 个人中心 ====================
+
+    /**
+     * 个人中心信息
+     * 用户ID 从 JWT 取，路径里没有 userId —— 前端没有机会查别人的资料。
+     */
+    @GetMapping("/profile")
+    public Result<ProfileVO> profile() {
+        return Result.success(authService.profile(LoginUser.currentUserId()));
+    }
+
+    /** 修改个人资料（昵称 / 手机 / 邮箱 / 头像） */
+    @PutMapping("/profile")
+    public Result<ProfileVO> updateProfile(@RequestBody @Valid ProfileUpdateDTO dto) {
+        return Result.success("资料已更新", authService.updateProfile(LoginUser.currentUserId(), dto));
+    }
+
+    /** 修改密码，成功后前端应清掉本地 token 重新登录 */
+    @PutMapping("/password")
+    public Result<Void> changePassword(@RequestBody @Valid PasswordUpdateDTO dto) {
+        authService.changePassword(LoginUser.currentUserId(), dto);
+        return Result.success("密码修改成功，请重新登录", null);
     }
 }

@@ -1,5 +1,6 @@
 package com.theater.controller;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.theater.annotation.RequirePermission;
 import com.theater.common.Result;
 import com.theater.service.StatService;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/admin/stat")
 @RequiredArgsConstructor
+@Tag(name = "统计看板", description = "后台首页统计概览")
 public class StatController {
 
     private final StatService statService;

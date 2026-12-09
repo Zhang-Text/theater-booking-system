@@ -59,4 +59,11 @@ public class TheaterOrder {
     /** 非数据库字段：下单人昵称 */
     @TableField(exist = false)
     private String nickname;
+
+    /**
+     * 非数据库字段：退款记录
+     * 只在订单详情里填充（单条查询），列表页不填，避免 N+1
+     */
+    @TableField(exist = false)
+    private TheaterRefund refund;
 }

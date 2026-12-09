@@ -85,6 +85,15 @@ public interface TheaterOrderMapper extends BaseMapper<TheaterOrder> {
             "GROUP BY DATE_FORMAT(pay_time, '%Y-%m-%d') ORDER BY day")
     List<java.util.Map<String, Object>> selectWeekSales();
 
+    /** 个人中心：某用户的累计购票数（只算已支付/已完成） */
+    @Select("SELECT COUNT(*) FROM theater_order WHERE user_id = #{userId} AND status IN (1, 3)")
+    Long countPaidByUser(@Param("userId") Long userId);
+
+    /** 个人中心：某用户的累计消费金额（只算已支付/已完成） */
+    @Select("SELECT IFNULL(SUM(pay_amount), 0) FROM theater_order " +
+            "WHERE user_id = #{userId} AND status IN (1, 3)")
+    java.math.BigDecimal sumPaidAmountByUser(@Param("userId") Long userId);
+
     /** 统计某场次在指定时间段内某个用户是否重复下单（简单风控用） */
     @Select("SELECT COUNT(*) FROM theater_order " +
             "WHERE user_id = #{userId} AND session_id = #{sessionId} " +

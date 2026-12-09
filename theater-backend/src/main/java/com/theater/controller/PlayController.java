@@ -1,5 +1,6 @@
 package com.theater.controller;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.theater.annotation.RequirePermission;
 import com.theater.common.PageResult;
 import com.theater.common.Result;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.*;
  */
 @RestController
 @RequiredArgsConstructor
+@Tag(name = "剧目", description = "前台剧目浏览 + 后台剧目维护（含上下架）")
 public class PlayController {
 
     private final PlayService playService;

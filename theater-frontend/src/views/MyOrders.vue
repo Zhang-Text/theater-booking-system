@@ -70,6 +70,17 @@
               </el-button>
             </template>
             <template v-else>
+              <el-button
+                v-if="canSelfRefund(o)"
+                size="small"
+                round
+                plain
+                type="danger"
+                :loading="refundingId === o.id"
+                @click="askRefund(o)"
+              >
+                申请退票
+              </el-button>
               <el-button size="small" round text @click="showDetail(o)">订单详情</el-button>
             </template>
           </div>
@@ -103,11 +114,24 @@ import { orderApi } from '@/api'
 
 const loading = ref(false)
 const payingId = ref(null)
+const refundingId = ref(null)
 const orders = ref([])
 const total = ref(0)
 const pageNum = ref(1)
 const pageSize = 6
 const status = ref(null)
+
+/**
+ * 自助退票截止：开演前 120 分钟（与后端 theater.order.refund-cutoff-minutes 对应）
+ * 前端只负责隐藏按钮，真正的拦截在后端 —— 用户改了 JS 也退不掉。
+ */
+const REFUND_CUTOFF_MINUTES = 120
+
+function canSelfRefund(o) {
+  if (o.status !== 1 || !o.sessionTime) return false
+  const start = new Date(o.sessionTime.replace('T', ' ').replace(/-/g, '/')).getTime()
+  return start - Date.now() > REFUND_CUTOFF_MINUTES * 60 * 1000
+}
 
 const tabs = [
   { label: '全部', value: null },
@@ -206,7 +230,68 @@ async function cancel(o) {
   await load()
 }
 
-function showDetail(o) {
+/**
+ * 申请退票
+ * 用 prompt 而不是 confirm：退票原因要写进退款流水，后台按原因统计时才有数据。
+ * 但允许留空 —— 强制填只会让用户随便敲两个字。
+ */
+async function askRefund(o) {
+  let reason = ''
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `<div style="line-height:1.9;font-size:13.5px;margin-bottom:8px">
+        订单 <b>${o.orderNo}</b><br/>
+        剧目 <b>${o.playTitle}</b>　座位 <b>${o.seatLabels}</b><br/>
+        退款金额 <b style="color:#e6483d">¥${o.payAmount || o.totalAmount}</b>
+       </div>
+       <div style="font-size:12.5px;color:#8b99ac">
+         开演前 2 小时内无法自助退票，如需退票请联系客服；退款将在 1-3 个工作日原路退回。
+       </div>`,
+      '申请退票',
+      {
+        dangerouslyUseHTMLString: true,
+        confirmButtonText: '确认退票',
+        cancelButtonText: '再想想',
+        inputPlaceholder: '退票原因（选填，例如：临时有事）',
+        inputType: 'textarea',
+        inputValidator: () => true,
+        type: 'warning'
+      }
+    )
+    reason = value || ''
+  } catch (e) {
+    return
+  }
+
+  refundingId.value = o.id
+  try {
+    await orderApi.refundByUser(o.id, { reason })
+    ElMessage.success('退票成功，票款将在 1-3 个工作日原路退回')
+  } catch (e) {
+    /* 已由拦截器提示（如距开演不足 2 小时、订单已退款） */
+  } finally {
+    refundingId.value = null
+  }
+  await load()
+}
+
+/** 订单详情：额外拉一次详情接口，才能拿到退款记录（列表接口不返回） */
+async function showDetail(o) {
+  let refund = null
+  try {
+    const res = await orderApi.detail(o.id)
+    refund = res.data.refund
+  } catch (e) {
+    /* 详情拉不到就按列表数据展示 */
+  }
+  const refundBlock = refund
+    ? `<div style="margin-top:8px;padding-top:8px;border-top:1px dashed #eef3fa">
+         <div><b>退款单号：</b>${refund.refundNo}</div>
+         <div><b>退款金额：</b><span style="color:#e6483d;font-weight:700">¥${refund.amount}</span></div>
+         <div><b>退款时间：</b>${formatTime(refund.createTime)}</div>
+         <div><b>退票原因：</b>${refund.reason || '—'}</div>
+       </div>`
+    : ''
   ElMessageBox.alert(
     `<div style="line-height:2;font-size:13.5px">
       <div><b>订单号：</b>${o.orderNo}</div>
@@ -217,6 +302,7 @@ function showDetail(o) {
       <div><b>单价：</b>¥${o.unitPrice} × ${o.quantity} 张</div>
       <div><b>实付：</b><span style="color:#e6483d;font-weight:700">¥${o.payAmount || o.totalAmount}</span></div>
       <div><b>下单时间：</b>${formatTime(o.createTime)}</div>
+      ${refundBlock}
     </div>`,
     '订单详情',
     { dangerouslyUseHTMLString: true, confirmButtonText: '关闭' }

@@ -1,5 +1,6 @@
 package com.theater.controller;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.theater.annotation.RequirePermission;
 import com.theater.common.Result;
 import com.theater.dto.RoleAssignDTO;
@@ -18,6 +19,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/admin")
 @RequiredArgsConstructor
+@Tag(name = "角色权限（后台）", description = "角色列表与权限分配")
 public class RoleController {
 
     private final RoleService roleService;

@@ -1,5 +1,6 @@
 package com.theater.controller;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.theater.annotation.RequirePermission;
 import com.theater.common.BusinessException;
 import com.theater.common.Result;
@@ -42,6 +43,7 @@ import java.util.UUID;
 @Slf4j
 @RestController
 @RequestMapping("/upload")
+@Tag(name = "文件上传", description = "剧目海报与用户头像上传")
 public class UploadController {
 
     /** 允许的图片后缀（统一转小写比较） */
@@ -68,6 +70,31 @@ public class UploadController {
     @PostMapping("/poster")
     @RequirePermission("play:add")
     public Result<Map<String, String>> uploadPoster(@RequestParam("file") MultipartFile file) {
+        return Result.success("上传成功", save(file, "海报"));
+    }
+
+    /**
+     * 上传头像
+     * <p>
+     * 与海报的区别只有权限：海报是后台运营动作，要求 play:add；
+     * 头像是每个登录用户都能改的，只要登录即可（AuthInterceptor 已兜住）。
+     * 落盘逻辑完全复用，避免两处校验规则写岔导致头像能传可执行文件。
+     */
+    @PostMapping("/avatar")
+    public Result<Map<String, String>> uploadAvatar(@RequestParam("file") MultipartFile file) {
+        return Result.success("上传成功", save(file, "头像"));
+    }
+
+    /**
+     * 统一的图片落盘逻辑
+     * <p>
+     * 四道校验都在这里，海报和头像共用：
+     * 1. 非空 + 大小限制
+     * 2. 后缀白名单
+     * 3. Content-Type 必须是 image/*
+     * 4. 文件名由后端 UUID 生成，不信任前端原始名
+     */
+    private Map<String, String> save(MultipartFile file, String bizName) {
         // ---------- 1. 基础校验 ----------
         if (file == null || file.isEmpty()) {
             throw BusinessException.of("请选择要上传的图片");
@@ -103,18 +130,18 @@ public class UploadController {
             // 注意用 getAbsoluteFile()：相对路径下 transferTo 会以容器临时目录为基准，容易踩坑
             file.transferTo(target.getAbsoluteFile());
         } catch (IOException e) {
-            log.error("海报保存失败: {}", target.getAbsolutePath(), e);
+            log.error("{}保存失败: {}", bizName, target.getAbsolutePath(), e);
             throw BusinessException.of("图片保存失败，请重试");
         }
 
         String url = urlPrefix + "/" + datePart + "/" + fileName;
-        log.info("海报上传成功: {} ({} KB)", url, file.getSize() / 1024);
+        log.info("{}上传成功: {} ({} KB)", bizName, url, file.getSize() / 1024);
 
         Map<String, String> data = new HashMap<>(4);
         data.put("url", url);
         data.put("name", file.getOriginalFilename());
         data.put("size", String.valueOf(file.getSize()));
-        return Result.success("上传成功", data);
+        return data;
     }
 
     /**

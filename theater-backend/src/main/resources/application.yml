@@ -56,6 +56,8 @@ theater:
   order:
     # 下单后多少分钟未支付自动取消（秒）
     pay-timeout-seconds: 900
+    # 用户自助退票截止：开演前多少分钟停止自助退票（管理员代退不受此限制）
+    refund-cutoff-minutes: 120
   upload:
     # 海报存储根目录，相对路径以启动目录为基准；生产环境建议改成绝对路径并挂载持久化盘
     path: ${UPLOAD_PATH:./uploads}
@@ -66,3 +68,23 @@ logging:
   level:
     com.theater: debug
     root: info
+
+# ---------- 接口文档（Knife4j / OpenAPI 3）----------
+# 访问地址：http://localhost:8080/api/doc.html （带 context-path）
+springdoc:
+  api-docs:
+    enabled: true
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    tags-sorter: alpha
+    operations-sorter: alpha
+  default-flat-param-object: true
+
+knife4j:
+  enable: true
+  setting:
+    language: zh_cn
+    swagger-model-name: 实体类
+    enable-footer: false
+    enable-open-api: false

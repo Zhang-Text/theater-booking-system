@@ -1,5 +1,6 @@
 package com.theater.controller;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.theater.annotation.RequirePermission;
 import com.theater.common.BusinessException;
 import com.theater.common.Result;
@@ -29,6 +30,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/admin/halls")
 @RequiredArgsConstructor
+@Tag(name = "演出厅管理", description = "后台演出厅增删改查与启停用")
 public class HallController {
 
     private final HallService hallService;

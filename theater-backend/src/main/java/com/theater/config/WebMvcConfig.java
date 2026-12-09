@@ -47,7 +47,11 @@ public class WebMvcConfig implements WebMvcConfigurer {
                         urlPrefix + "/**",    // 上传的海报图片，前台游客也要能看
                         "/error",
                         "/favicon.ico",
+                        // ---- 接口文档相关（否则打开 doc.html 会被 401 挡住）----
                         "/doc.html",
+                        "/webjars/**",        // Knife4j 的静态资源
+                        "/swagger-ui/**",
+                        "/swagger-ui.html",
                         "/swagger-resources/**",
                         "/v3/api-docs/**"
                 )

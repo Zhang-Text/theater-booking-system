@@ -10,7 +10,11 @@ export const authApi = {
   login: (data) => request.post('/auth/login', data),
   register: (data) => request.post('/auth/register', data),
   info: () => request.get('/auth/info'),
-  logout: () => request.post('/auth/logout')
+  logout: () => request.post('/auth/logout'),
+  // 个人中心
+  profile: () => request.get('/auth/profile'),
+  updateProfile: (data) => request.put('/auth/profile', data),
+  changePassword: (data) => request.put('/auth/password', data)
 }
 
 // ---------------- 剧目 ----------------
@@ -35,6 +39,12 @@ export const uploadApi = {
     const formData = new FormData()
     formData.append('file', file)
     return request.post('/upload/poster', formData, { timeout: 60000 })
+  },
+  /** 上传头像，任何登录用户都能调（不需要后台权限） */
+  avatar: (file) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return request.post('/upload/avatar', formData, { timeout: 60000 })
   }
 }
 
@@ -69,9 +79,13 @@ export const orderApi = {
   detail: (id) => request.get(`/orders/${id}`),
   pay: (id) => request.post(`/orders/${id}/pay`),
   cancel: (id) => request.delete(`/orders/${id}`),
+  /** 用户自助退票（限开演前 2 小时） */
+  refundByUser: (id, data) => request.post(`/orders/${id}/refund`, data || {}),
   // 后台
   adminList: (params) => request.get('/orders/admin/list', { params }),
-  refund: (id) => request.post(`/orders/admin/${id}/refund`)
+  refund: (id, data) => request.post(`/orders/admin/${id}/refund`, data || {}),
+  /** 后台退款记录 */
+  refundRecords: (params) => request.get('/orders/admin/refunds', { params })
 }
 
 // ---------------- 用户管理 ----------------
