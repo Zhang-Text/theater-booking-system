@@ -1,0 +1,48 @@
+# ---------- Java / Maven ----------
+target/
+!.mvn/wrapper/maven-wrapper.jar
+*.class
+*.log
+*.jar
+*.war
+!.mvn/wrapper/*.jar
+
+# ---------- IDE ----------
+.idea/
+*.iml
+*.iws
+*.ipr
+.vscode/
+.settings/
+.project
+.classpath
+.factorypath
+
+# ---------- Node ----------
+node_modules/
+dist/
+dist-ssr/
+.npm
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+
+# ---------- 系统文件 ----------
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---------- 运行时产物 ----------
+server.log
+logs/
+*.pid
+*.tmp
+
+# ---------- 本地环境配置 ----------
+.env
+.env.local
+.env.*.local
+application-local.yml
+application-prod.yml

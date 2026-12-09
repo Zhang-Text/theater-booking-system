@@ -1,0 +1,329 @@
+package com.theater.service;
+
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.theater.common.BusinessException;
+import com.theater.common.PageResult;
+import com.theater.dto.OrderCreateDTO;
+import com.theater.entity.*;
+import com.theater.mapper.*;
+import com.theater.security.LoginUser;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.concurrent.ThreadLocalRandom;
+
+/**
+ * 订单服务 —— 系统的核心
+ * <p>
+ * 下单流程一共做了三层防护，任何一层单独拿出来都不够：
+ * <p>
+ * 第一层：场次余票的条件更新（UPDATE ... WHERE sold_seats + n <= total_seats）
+ *         把「判断」和「扣减」合成一条原子 SQL，防止总量超卖。
+ * 第二层：座位行的条件更新（UPDATE ... WHERE id = ? AND status = 0）
+ *         保证同一个座位只会被一个事务锁定，防止重座。
+ * 第三层：数据库唯一索引 uk_session_seat(session_id, seat_row, seat_col)
+ *         即便前两层因为代码 bug 失效，索引也会拒绝重复数据。
+ * <p>
+ * 另外：所有涉及「谁的订单」的操作，userId 一律从 JWT 解析（LoginUser），
+ * 绝不接收前端传的 userId —— 这是防水平越权的根本。
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class OrderService {
+
+    private final TheaterOrderMapper orderMapper;
+    private final TheaterSessionMapper sessionMapper;
+    private final TheaterSessionSeatMapper seatMapper;
+    private final TheaterPlayMapper playMapper;
+    private final TheaterHallMapper hallMapper;
+
+    @Value("${theater.order.pay-timeout-seconds:900}")
+    private Long payTimeoutSeconds;
+
+    private static final int MAX_TICKETS_PER_ORDER = 6;
+
+    // =================================================================
+    //  一、下单
+    // =================================================================
+    @Transactional(rollbackFor = Exception.class)
+    public TheaterOrder create(OrderCreateDTO dto, Long userId) {
+        // ---------- 1. 校验场次 ----------
+        TheaterSession session = sessionMapper.selectById(dto.getSessionId());
+        if (session == null) {
+            throw new BusinessException("场次不存在");
+        }
+        if (session.getStatus() == null || session.getStatus() != 1) {
+            throw new BusinessException("该场次已停止售票");
+        }
+        if (session.getStartTime().isBefore(LocalDateTime.now())) {
+            throw new BusinessException("该场次已开演，无法购票");
+        }
+
+        // ---------- 2. 座位去重与数量校验 ----------
+        List<Long> seatIds = new ArrayList<>(dto.getSeatIds());
+        seatIds = new ArrayList<>(new java.util.LinkedHashSet<>(seatIds));
+        if (seatIds.isEmpty()) {
+            throw new BusinessException("请至少选择一个座位");
+        }
+        if (seatIds.size() > MAX_TICKETS_PER_ORDER) {
+            throw new BusinessException("单笔订单最多购买 " + MAX_TICKETS_PER_ORDER + " 张票");
+        }
+
+        // ---------- 3. 查出座位并校验归属 ----------
+        List<TheaterSessionSeat> seats = seatMapper.selectBatchIds(seatIds);
+        if (seats.size() != seatIds.size()) {
+            throw new BusinessException("座位信息不存在，请刷新后重试");
+        }
+        for (TheaterSessionSeat seat : seats) {
+            // 关键校验：座位必须属于本次下单的场次
+            // 不然用户可以拿别的场次的低价座位 ID 来下这场的单
+            if (!seat.getSessionId().equals(dto.getSessionId())) {
+                throw new BusinessException("座位与场次不匹配");
+            }
+            if (seat.getStatus() != 0) {
+                throw new BusinessException("座位「" + seat.getSeatLabel() + "」已被他人选购，请重新选座");
+            }
+        }
+        // 按排、座排序，保证座位标签和订单展示顺序稳定
+        seats.sort(Comparator.comparing(TheaterSessionSeat::getSeatRow)
+                .thenComparing(TheaterSessionSeat::getSeatCol));
+
+        // ---------- 4. 第一层防护：扣减余票（原子条件更新）----------
+        int affected = sessionMapper.increaseSoldSeats(session.getId(), seats.size());
+        if (affected == 0) {
+            throw new BusinessException("该场次余票不足，请选择其他场次");
+        }
+
+        // ---------- 5. 组装订单快照 ----------
+        TheaterPlay play = playMapper.selectById(session.getPlayId());
+        TheaterHall hall = hallMapper.selectById(session.getHallId());
+        StringBuilder labels = new StringBuilder();
+        for (int i = 0; i < seats.size(); i++) {
+            if (i > 0) {
+                labels.append(",");
+            }
+            labels.append(seats.get(i).getSeatLabel());
+        }
+
+        BigDecimal unitPrice = session.getPrice();
+        int quantity = seats.size();
+        BigDecimal total = unitPrice.multiply(BigDecimal.valueOf(quantity));
+
+        LocalDateTime now = LocalDateTime.now();
+        TheaterOrder order = new TheaterOrder();
+        order.setOrderNo(generateOrderNo());
+        order.setUserId(userId);
+        order.setSessionId(session.getId());
+        // 快照：下单瞬间抄一份，之后剧目改名改价都与本订单无关
+        order.setPlayTitle(play == null ? "未知剧目" : play.getTitle());
+        order.setHallName(hall == null ? "未知厅" : hall.getHallName());
+        order.setSessionTime(session.getStartTime());
+        order.setSeatLabels(labels.toString());
+        order.setUnitPrice(unitPrice);
+        order.setQuantity(quantity);
+        order.setTotalAmount(total);
+        order.setPayAmount(BigDecimal.ZERO);
+        order.setStatus(TheaterOrder.STATUS_UNPAID);
+        order.setCreateTime(now);
+        order.setExpireTime(now.plusSeconds(payTimeoutSeconds));
+        orderMapper.insert(order);
+
+        // ---------- 6. 第二层防护：逐个锁座 ----------
+        for (TheaterSessionSeat seat : seats) {
+            int locked = seatMapper.lockSeat(seat.getId(), order.getId(), order.getExpireTime());
+            if (locked == 0) {
+                // 抛异常触发整个事务回滚：
+                // 已扣的余票、已插入的订单、已锁的其他座位全部撤销
+                throw new BusinessException("座位「" + seat.getSeatLabel() + "」刚被他人抢走，请重新选座");
+            }
+        }
+
+        log.info("下单成功 orderNo={} userId={} sessionId={} seats={}",
+                order.getOrderNo(), userId, session.getId(), labels);
+        return order;
+    }
+
+    // =================================================================
+    //  二、支付（模拟支付）
+    // =================================================================
+    @Transactional(rollbackFor = Exception.class)
+    public TheaterOrder pay(Long orderId, Long userId) {
+        TheaterOrder order = getOwnOrder(orderId, userId);
+
+        if (order.getStatus() != TheaterOrder.STATUS_UNPAID) {
+            throw new BusinessException("当前订单状态不可支付");
+        }
+        if (order.getExpireTime().isBefore(LocalDateTime.now())) {
+            // 已超时，顺手取消掉，避免用户看到「待支付」却无法付款
+            cancelInternal(order, true);
+            throw new BusinessException("订单已超时取消，请重新下单");
+        }
+
+        // 座位：锁定 -> 已售
+        int confirmed = seatMapper.confirmSeatsByOrder(orderId);
+        if (confirmed == 0) {
+            throw new BusinessException("订单座位已失效，请重新下单");
+        }
+
+        TheaterOrder update = new TheaterOrder();
+        update.setId(orderId);
+        update.setStatus(TheaterOrder.STATUS_PAID);
+        update.setPayAmount(order.getTotalAmount());
+        update.setPayTime(LocalDateTime.now());
+        orderMapper.updateById(update);
+
+        order.setStatus(TheaterOrder.STATUS_PAID);
+        order.setPayAmount(order.getTotalAmount());
+        order.setPayTime(update.getPayTime());
+        log.info("支付成功 orderNo={} amount={}", order.getOrderNo(), order.getTotalAmount());
+        return order;
+    }
+
+    // =================================================================
+    //  三、取消 / 退票
+    // =================================================================
+
+    /** 用户取消自己的待支付订单 */
+    @Transactional(rollbackFor = Exception.class)
+    public void cancel(Long orderId, Long userId) {
+        TheaterOrder order = getOwnOrder(orderId, userId);
+        if (order.getStatus() != TheaterOrder.STATUS_UNPAID) {
+            throw new BusinessException("仅待支付订单可以取消");
+        }
+        cancelInternal(order, false);
+    }
+
+    /** 管理员退票：已支付订单退款并释放座位 */
+    @Transactional(rollbackFor = Exception.class)
+    public void refund(Long orderId) {
+        TheaterOrder order = orderMapper.selectById(orderId);
+        if (order == null) {
+            throw new BusinessException("订单不存在");
+        }
+        if (order.getStatus() != TheaterOrder.STATUS_PAID) {
+            throw new BusinessException("仅已支付订单可以退票");
+        }
+        if (order.getSessionTime().isBefore(LocalDateTime.now())) {
+            throw new BusinessException("演出已开始，无法退票");
+        }
+        cancelInternal(order, true);
+        log.info("退票成功 orderNo={} amount={}", order.getOrderNo(), order.getPayAmount());
+    }
+
+    /**
+     * 取消订单的统一实现
+     * <p>
+     * 顺序很重要：先释放座位拿到真实数量，再归还余票。
+     * releaseSeatsByOrder 返回的影响行数就是这张订单实际锁住的座位数，
+     * 用它来归还余票，比用 order.quantity 更准确（避免数量不一致时把 sold_seats 扣错）。
+     */
+    private void cancelInternal(TheaterOrder order, boolean system) {
+        int released = seatMapper.releaseSeatsByOrder(order.getId());
+        if (released > 0) {
+            sessionMapper.decreaseSoldSeats(order.getSessionId(), released);
+        }
+        TheaterOrder update = new TheaterOrder();
+        update.setId(order.getId());
+        update.setStatus(TheaterOrder.STATUS_CANCELLED);
+        update.setCancelTime(LocalDateTime.now());
+        orderMapper.updateById(update);
+        log.info("订单已取消 orderNo={} 释放座位={} cause={}",
+                order.getOrderNo(), released, system ? "系统/退款" : "用户主动");
+    }
+
+    /**
+     * 定时任务调用：取消所有超时未支付的订单
+     * 独立事务，单条失败不影响其他订单
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public int cancelTimeoutOrder(Long orderId) {
+        TheaterOrder order = orderMapper.selectById(orderId);
+        if (order == null || order.getStatus() != TheaterOrder.STATUS_UNPAID) {
+            return 0;
+        }
+        cancelInternal(order, true);
+        return 1;
+    }
+
+    // =================================================================
+    //  四、查询
+    // =================================================================
+
+    /** 我的订单：userId 强制从登录态取，前端无法通过改参数看别人的订单 */
+    public PageResult<TheaterOrder> myOrders(Long userId, Integer status, int pageNum, int pageSize) {
+        Page<TheaterOrder> page = new Page<>(pageNum, pageSize);
+        IPage<TheaterOrder> result = orderMapper.selectOrderPage(page, userId, status, null);
+        return PageResult.of(result);
+    }
+
+    /** 后台订单列表：可查全部用户 */
+    public PageResult<TheaterOrder> adminOrders(Integer status, String keyword, int pageNum, int pageSize) {
+        Page<TheaterOrder> page = new Page<>(pageNum, pageSize);
+        IPage<TheaterOrder> result = orderMapper.selectOrderPage(page, null, status, keyword);
+        return PageResult.of(result);
+    }
+
+    /**
+     * 订单详情
+     * <p>
+     * 水平越权的经典场景就在这个接口：用户 A 把 URL 里的 id 改成 B 的订单号。
+     * 所以这里必须校验「订单归属」，不能只靠 RBAC —— A 确实有「查看订单」的权限，
+     * RBAC 挡不住他查看别人的数据。
+     */
+    public TheaterOrder detail(Long orderId, boolean admin) {
+        TheaterOrder order = orderMapper.selectById(orderId);
+        if (order == null) {
+            throw new BusinessException("订单不存在");
+        }
+        if (!admin) {
+            Long currentUserId = LoginUser.currentUserId();
+            if (!order.getUserId().equals(currentUserId)) {
+                throw BusinessException.forbidden("无权查看该订单");
+            }
+        }
+        return order;
+    }
+
+    /** 取「属于当前用户」的订单，不满足直接 403 */
+    private TheaterOrder getOwnOrder(Long orderId, Long userId) {
+        TheaterOrder order = orderMapper.selectById(orderId);
+        if (order == null) {
+            throw new BusinessException("订单不存在");
+        }
+        if (!order.getUserId().equals(userId)) {
+            throw BusinessException.forbidden("无权操作该订单");
+        }
+        return order;
+    }
+
+    // =================================================================
+    //  五、工具
+    // =================================================================
+
+    /** 订单号：TH + 年月日时分秒 + 4 位随机数，业务唯一 */
+    private String generateOrderNo() {
+        String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
+        int random = ThreadLocalRandom.current().nextInt(1000, 9999);
+        return "TH" + time + random;
+    }
+
+    /** 统计待支付订单数（前端提示「您有 X 笔订单待支付」） */
+    public Long countUnpaid(Long userId) {
+        return orderMapper.selectCount(Wrappers.<TheaterOrder>lambdaQuery()
+                .eq(TheaterOrder::getUserId, userId)
+                .eq(TheaterOrder::getStatus, TheaterOrder.STATUS_UNPAID)
+                .gt(TheaterOrder::getExpireTime, LocalDateTime.now()));
+    }
+}

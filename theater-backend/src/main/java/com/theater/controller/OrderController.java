@@ -1,0 +1,95 @@
+package com.theater.controller;
+
+import com.theater.annotation.RequirePermission;
+import com.theater.common.PageResult;
+import com.theater.common.Result;
+import com.theater.dto.OrderCreateDTO;
+import com.theater.entity.TheaterOrder;
+import com.theater.security.LoginUser;
+import com.theater.service.OrderService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.*;
+
+import javax.validation.Valid;
+
+/**
+ * 订单接口
+ * <p>
+ * RESTful 语义说明：
+ * POST   /orders            创建订单（购票）
+ * GET    /orders/my         我的订单列表
+ * GET    /orders/{id}       订单详情
+ * POST   /orders/{id}/pay   支付（状态流转，用子资源动作表达）
+ * DELETE /orders/{id}       取消订单（取消即作废这一资源）
+ * <p>
+ * 注意：所有接口都不接收 userId 参数，一律从 JWT 解析。
+ * 这是防水平越权的第一道闸门 —— 前端根本没机会传别人的 id。
+ */
+@RestController
+@RequestMapping("/orders")
+@RequiredArgsConstructor
+public class OrderController {
+
+    private final OrderService orderService;
+
+    /** 选座下单 */
+    @PostMapping
+    public Result<TheaterOrder> create(@RequestBody @Valid OrderCreateDTO dto) {
+        TheaterOrder order = orderService.create(dto, LoginUser.currentUserId());
+        return Result.success("下单成功，请在 15 分钟内完成支付", order);
+    }
+
+    /** 我的订单 */
+    @GetMapping("/my")
+    public Result<PageResult<TheaterOrder>> myOrders(@RequestParam(defaultValue = "1") int pageNum,
+                                                     @RequestParam(defaultValue = "10") int pageSize,
+                                                     @RequestParam(required = false) Integer status) {
+        return Result.success(orderService.myOrders(LoginUser.currentUserId(), status, pageNum, pageSize));
+    }
+
+    /** 待支付订单数量 */
+    @GetMapping("/unpaid/count")
+    public Result<Long> unpaidCount() {
+        return Result.success(orderService.countUnpaid(LoginUser.currentUserId()));
+    }
+
+    /** 订单详情（内部会校验归属） */
+    @GetMapping("/{id}")
+    public Result<TheaterOrder> detail(@PathVariable Long id) {
+        boolean admin = LoginUser.get() != null && LoginUser.get().isSuperAdmin();
+        return Result.success(orderService.detail(id, admin));
+    }
+
+    /** 支付（模拟支付，直接置为已支付） */
+    @PostMapping("/{id}/pay")
+    public Result<TheaterOrder> pay(@PathVariable Long id) {
+        return Result.success("支付成功", orderService.pay(id, LoginUser.currentUserId()));
+    }
+
+    /** 取消待支付订单 */
+    @DeleteMapping("/{id}")
+    public Result<Void> cancel(@PathVariable Long id) {
+        orderService.cancel(id, LoginUser.currentUserId());
+        return Result.success("订单已取消，座位已释放", null);
+    }
+
+    // ---------------- 后台 ----------------
+
+    /** 后台订单列表（全部用户） */
+    @GetMapping("/admin/list")
+    @RequirePermission("order:list")
+    public Result<PageResult<TheaterOrder>> adminList(@RequestParam(defaultValue = "1") int pageNum,
+                                                      @RequestParam(defaultValue = "10") int pageSize,
+                                                      @RequestParam(required = false) Integer status,
+                                                      @RequestParam(required = false) String keyword) {
+        return Result.success(orderService.adminOrders(status, keyword, pageNum, pageSize));
+    }
+
+    /** 退票 */
+    @PostMapping("/admin/{id}/refund")
+    @RequirePermission("order:refund")
+    public Result<Void> refund(@PathVariable Long id) {
+        orderService.refund(id);
+        return Result.success("退票成功，款项将原路退回", null);
+    }
+}

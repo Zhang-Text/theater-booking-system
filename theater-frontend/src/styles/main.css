@@ -1,0 +1,109 @@
+/* ================= 全局样式 ================= */
+:root {
+  --brand: #2b7fff;
+  --brand-light: #4facfe;
+  --brand-deep: #1a5fd0;
+  --bg: #f5f8fd;
+  --text-main: #1f2d3d;
+  --text-sub: #7a8899;
+  --radius: 12px;
+  --shadow-sm: 0 2px 12px rgba(43, 127, 255, 0.08);
+  --shadow-md: 0 8px 28px rgba(43, 127, 255, 0.14);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
+  background: var(--bg);
+  color: var(--text-main);
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  text-decoration: none;
+  color: inherit;
+}
+
+/* 页面容器 */
+.page {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 28px 20px 60px;
+}
+
+.page-title {
+  font-size: 22px;
+  font-weight: 700;
+  margin: 0 0 4px;
+}
+
+.page-desc {
+  color: var(--text-sub);
+  font-size: 13px;
+  margin-bottom: 22px;
+}
+
+/* 渐变主色按钮 */
+.btn-brand {
+  background: linear-gradient(135deg, var(--brand) 0%, var(--brand-light) 100%);
+  border: none;
+  color: #fff;
+  font-weight: 600;
+}
+
+.btn-brand:hover {
+  opacity: 0.92;
+  color: #fff;
+}
+
+/* 卡片 */
+.card {
+  background: #fff;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  padding: 22px;
+}
+
+/* 空状态 */
+.empty-box {
+  text-align: center;
+  padding: 60px 0;
+  color: var(--text-sub);
+}
+
+/* Element Plus 主色微调，统一到品牌蓝 */
+.el-button--primary {
+  --el-button-bg-color: var(--brand);
+  --el-button-border-color: var(--brand);
+  --el-button-hover-bg-color: var(--brand-light);
+  --el-button-hover-border-color: var(--brand-light);
+}
+
+.el-tag {
+  border-radius: 6px;
+}
+
+/* 滚动条 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cfdcee;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #b3c6de;
+}

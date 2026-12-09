@@ -1,0 +1,523 @@
+# 剧院票务管理系统（Theater Booking System）
+
+一个前后端分离的剧院在线购票系统，包含**观众购票端**与**运营管理后台**两套界面。
+后端基于 SpringBoot + MyBatis-Plus，实现 JWT 鉴权、RBAC 权限模型、选座下单、三层防超卖、订单快照与超时释放；前端使用 Vue3 + Element Plus。
+
+> 这个项目同时是一份可直接用来面试讲解的工程样例：每一个设计决策为什么这么做、怎么防坑，代码注释里都写清楚了。
+
+---
+
+## 一、技术栈
+
+| 层次 | 技术选型 |
+|---|---|
+| 后端框架 | SpringBoot 2.7.18 |
+| ORM | MyBatis-Plus 3.5.3 |
+| 数据库 | MySQL 8.0 |
+| 认证 | JWT（jjwt 0.9.1）+ 自定义拦截器 |
+| 密码加密 | BCrypt（spring-security-crypto） |
+| 定时任务 | Spring `@Scheduled` |
+| 前端框架 | Vue 3.4 + Vite 5 |
+| UI 组件 | Element Plus 2.7 |
+| 状态管理 | Pinia |
+| 路由 | Vue Router 4 |
+| HTTP | Axios（统一封装 Token 与错误处理） |
+
+---
+
+## 二、功能清单
+
+### 观众端
+
+- 剧目浏览：分类筛选、关键词搜索、分页
+- 剧目详情：剧情简介、主演、在售场次列表（按日期分组）
+- 在线选座：可视化座位图，可售 / 锁定 / 已售三态区分，最多选 6 座
+- 下单支付：下单锁座 → 15 分钟内支付 → 座位转为已售
+- 我的订单：按状态筛选、倒计时提示、取消订单、订单详情
+- 用户注册 / 登录
+
+### 管理后台
+
+- 控制台：今日订单 / 销售额 / 用户数 / 剧目数，近 7 天销售趋势，热销剧目 Top5
+- 剧目管理：增删改查、上下架
+- 场次管理：排期、调价、停售，新增场次自动生成整场座位
+- 订单管理：全量查询、订单详情、退票
+- 用户管理：增删改查、分配角色、重置密码、禁用账号
+- 角色权限：RBAC 权限分配（菜单 + 按钮两级）
+
+---
+
+## 三、系统架构
+
+```mermaid
+flowchart LR
+    A[Vue3 前端<br/>用户端 / 管理端] -->|Axios + JWT| B[Nginx / Vite Proxy]
+    B --> C[SpringBoot 应用]
+    C --> D[AuthInterceptor<br/>登录鉴权]
+    D --> E[PermissionInterceptor<br/>RBAC 权限校验]
+    E --> F[Controller]
+    F --> G[Service 业务层]
+    G --> H[MyBatis-Plus Mapper]
+    H --> I[(MySQL 8.0)]
+    G --> J[OrderTimeoutTask<br/>超时订单扫描]
+    J --> I
+```
+
+请求处理链路：
+
+```
+请求 → CORS → AuthInterceptor（解析 JWT、加载用户权限到 ThreadLocal）
+     → PermissionInterceptor（读 @RequirePermission 注解，比对权限码）
+     → Controller → Service（事务） → Mapper → MySQL
+```
+
+---
+
+## 四、数据库设计
+
+### 表清单（共 11 张）
+
+**RBAC 权限模型（5 张）**
+
+| 表名 | 说明 |
+|---|---|
+| `sys_user` | 用户表，密码 BCrypt 存储，逻辑删除 |
+| `sys_role` | 角色表：SUPER_ADMIN / ADMIN / USER |
+| `sys_permission` | 权限表，`perm_code` 形如 `play:add` |
+| `sys_user_role` | 用户-角色关联（联合主键） |
+| `sys_role_permission` | 角色-权限关联（联合主键） |
+
+**业务表（6 张）**
+
+| 表名 | 说明 |
+|---|---|
+| `theater_hall` | 演出厅，记录行数、列数 |
+| `theater_play` | 剧目 |
+| `theater_session` | 场次（剧目 + 厅 + 时间 + 票价），含 `sold_seats` 售卖计数 |
+| `theater_session_seat` | **场次座位表，防超卖核心**，唯一索引 `(session_id, seat_row, seat_col)` |
+| `theater_order` | 订单，含剧目名 / 场次时间 / 座位 / 单价的**反范式快照** |
+
+### 关键设计说明
+
+**1. 为什么订单要做快照？**
+
+订单是交易凭证。剧目改名、场次调价之后，历史订单必须保持下单时的原样，否则用户翻旧订单会看到"我花 180 买的票怎么变成 380 了"。
+所以 `play_title`、`hall_name`、`session_time`、`seat_labels`、`unit_price` 这些字段在下单瞬间抄一份，**约定只写不更新**。
+
+**2. 为什么要有 `theater_session_seat` 这张表，而不是只用一个剩余数量？**
+
+因为剧院是**对号入座**，不是"还剩 50 张"这种库存。
+每个场次开售时按演出厅的行列数生成实体座位行，每个座位有自己的状态（可售/锁定/已售）。
+这样才能做到"3 排 5 座已售、3 排 6 座可售"，也才能让唯一索引真正发挥作用。
+
+**3. 索引设计**
+
+| 索引 | 作用 |
+|---|---|
+| `uk_session_seat(session_id, seat_row, seat_col)` | 兜底防重复，同一场次同一座位只允许一行 |
+| `idx_session_status(session_id, status)` | 选座页按场次 + 状态查座位 |
+| `idx_status_expire(status, expire_time)` | 定时任务扫超时订单 |
+| `uk_username` / `uk_role_code` / `uk_perm_code` | 业务唯一约束 |
+| `uk_order_no` | 订单号业务唯一 |
+
+---
+
+## 五、核心技术实现
+
+### 1. 防超卖：三层防护
+
+这是本项目最核心的技术点。**任何单独一层都不够**，必须三层叠加。
+
+**第一层：场次余票的原子扣减**
+
+```sql
+UPDATE theater_session
+SET sold_seats = sold_seats + #{count}
+WHERE id = #{sessionId}
+  AND sold_seats + #{count} <= total_seats
+  AND status = 1
+```
+
+把「判断余票够不够」和「扣减」合成一条 SQL。影响行数为 0 就说明余票不足，直接抛异常。
+如果写成「先 SELECT 判断，再 UPDATE」，两个并发请求会同时读到"还剩 1 张"，然后都扣成功 —— 这就是超卖。
+
+**第二层：座位行的条件更新**
+
+```sql
+UPDATE theater_session_seat
+SET status = 1, order_id = #{orderId}, lock_expire_time = #{expireTime}
+WHERE id = #{seatId} AND status = 0
+```
+
+MySQL 的行锁保证同一座位上的并发 UPDATE 串行执行，只有第一个事务能把 `status` 从 0 改成 1。
+这就是「乐观锁 / 条件更新」，不需要 `SELECT ... FOR UPDATE`。
+
+**第三层：数据库唯一索引兜底**
+
+```sql
+UNIQUE KEY uk_session_seat (session_id, seat_row, seat_col)
+```
+
+前两层如果有代码 bug 漏过去了，唯一索引会直接拒绝重复数据 —— 数据库是最后一道防线。
+
+**并发验证结果**：10 个线程同时抢同一座位，只有 1 单成功，其余 9 单返回业务失败。
+
+**超时释放**：下单后座位锁定 15 分钟（`expire_time`），定时任务每 60 秒扫描超时未支付订单，取消订单并把座位退回可售、归还余票。
+
+---
+
+### 2. RBAC 权限模型
+
+**模型**：用户 —(多对多)— 角色 —(多对多)— 权限。
+
+**落地方式**：
+
+```java
+@PostMapping("/admin/plays")
+@RequirePermission("play:add")
+public Result<Void> create(@RequestBody TheaterPlay play) { ... }
+```
+
+`PermissionInterceptor` 通过 `HandlerMethod` 读到方法上的注解，取出权限码，比对当前登录用户的权限集合。
+
+**为什么用 Interceptor 而不是 Filter？**
+
+Filter 运行在 DispatcherServlet 之前，**拿不到 HandlerMethod**，也就读不到方法上的注解。
+Interceptor 能拿到 HandlerMethod，才能知道"这个接口需要什么权限"。
+（AOP 也能做到，但拦截器更贴近 Web 层，异常处理链路更短。）
+
+**超级管理员**：拥有 `SUPER_ADMIN` 角色的账号直接放行，避免权限配置出错把自己锁死。
+同时**禁止修改超管的权限**，防止误操作。
+
+---
+
+### 3. 垂直越权 vs 水平越权（两个不同的问题）
+
+| 类型 | 场景 | 防护手段 |
+|---|---|---|
+| **垂直越权** | 普通用户调用管理员接口 | RBAC 权限码拦截，返回 403 |
+| **水平越权** | 用户 A 改 URL 查看用户 B 的订单 | 业务层校验数据归属，返回 403 |
+
+**关键认知**：RBAC 只能解决"你有没有这个功能"，解决不了"这条数据是不是你的"。
+用户 A 确实有「查看订单」的权限，所以 RBAC 完全挡不住他改订单 ID 去查 B 的订单。
+
+因此所有涉及"我的数据"的接口都做了两件事：
+
+1. **接口不接收 userId 参数**，一律从 JWT 解析（`LoginUser.currentUserId()`），前端根本没有机会传别人的 ID
+2. **详情类接口校验归属**：
+
+```java
+if (!order.getUserId().equals(currentUserId)) {
+    throw BusinessException.forbidden("无权查看该订单");
+}
+```
+
+**ThreadLocal 清理**：`AuthInterceptor.afterCompletion` 里必须 `LoginUser.clear()`。
+不清理的话，Tomcat 线程池复用线程时会把上一个请求的用户身份带给下一个请求 —— 这是非常典型的越权漏洞来源。
+
+---
+
+### 4. JWT 鉴权
+
+- Token 只放 `userId`、`username`，**绝不放密码等敏感信息**（JWT 的 payload 只是 Base64，任何人都能解开看）
+- 服务端无状态，天然支持多实例部署
+- 已知局限：签发后无法主动作废（除非引入 Redis 黑名单），这也是面试常问的点
+
+---
+
+### 5. 其它工程细节
+
+| 问题 | 处理方式 |
+|---|---|
+| 参数校验 | `@Valid` + 全局异常处理器，统一返回 400 + 具体字段提示 |
+| 统一响应 | 所有接口返回 `{code, message, data}`，前端只需判断 code |
+| 密码安全 | BCrypt 自带随机盐，比 MD5 加盐更抗彩虹表 |
+| 登录提示 | 用户名不存在和密码错误返回同一句话，防止账号枚举 |
+| 逻辑删除 | MyBatis-Plus `@TableLogic`，剧目和用户可恢复 |
+| 分页保护 | 单页最大 500 条，防止 `pageSize=999999` 拖垮数据库 |
+| N+1 查询 | 剧目列表用标量子查询一次带出最低票价/最近场次，避免循环查库 |
+| 删除保护 | 有在售场次的剧目不能删；有订单的场次不能删，只能停售 |
+
+---
+
+## 六、快速开始
+
+### 环境要求
+
+| 组件 | 版本 |
+|---|---|
+| JDK | 1.8+ |
+| Maven | 3.6+ |
+| MySQL | 8.0+ |
+| Node.js | 16+（推荐 18/20） |
+
+### 1. 导入数据库
+
+```bash
+# 进入 sql 目录
+cd sql
+
+# 建库建表
+mysql -uroot -p < 01_schema.sql
+
+# 导入初始化数据（约 66 个场次、9240 个座位、1800+ 条订单）
+mysql -uroot -p < 02_data.sql
+```
+
+**Windows 下如果 `mysql` 命令不在 PATH**，用完整路径：
+
+```cmd
+"D:\Mysql\mysql\bin\mysql.exe" -uroot -p --default-character-set=utf8mb4 < 01_schema.sql
+"D:\Mysql\mysql\bin\mysql.exe" -uroot -p --default-character-set=utf8mb4 < 02_data.sql
+```
+
+> 注意：Windows 命令行直接执行含中文的 SQL 时，务必加 `--default-character-set=utf8mb4`，否则会出现乱码。
+
+### 2. 修改数据库配置
+
+编辑 `theater-backend/src/main/resources/application.yml`：
+
+```yaml
+spring:
+  datasource:
+    url: jdbc:mysql://localhost:3306/theater_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: root
+    password: 你的密码        # ← 改成自己的
+```
+
+### 3. 启动后端
+
+```bash
+cd theater-backend
+mvn clean package -DskipTests
+java -jar target/theater-backend-1.0.0.jar
+```
+
+看到下面的输出就成功了：
+
+```
+==============================================
+  剧院票务管理系统 后端启动成功
+  接口地址: http://localhost:8080/api
+==============================================
+```
+
+也可以直接用 IDE 运行 `TheaterApplication.java`。
+
+### 4. 启动前端
+
+```bash
+cd theater-frontend
+npm install
+npm run dev
+```
+
+浏览器访问 <http://localhost:5173>
+
+> 前端已配置代理，`/api` 开头的请求会转发到 `http://localhost:8080`，不需要额外处理跨域。
+
+### 5. 生产构建
+
+```bash
+cd theater-frontend
+npm run build
+# 产物在 dist/ 目录，交给 Nginx 托管即可
+```
+
+Nginx 参考配置：
+
+```nginx
+server {
+    listen 80;
+    server_name your-domain.com;
+    root /var/www/theater/dist;
+    index index.html;
+
+    # 前端路由使用 history 模式，找不到文件时回退到 index.html
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    location /api/ {
+        proxy_pass http://127.0.0.1:8080/api/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+}
+```
+
+---
+
+## 七、演示账号
+
+| 账号 | 密码 | 角色 | 权限范围 |
+|---|---|---|---|
+| `admin` | `123456` | 超级管理员 | 全部权限，含用户管理与角色分配 |
+| `manager` | `123456` | 普通管理员 | 剧目 / 场次 / 订单管理，无用户与角色权限 |
+| `user` | `123456` | 普通用户 | 仅前台购票与查看自己的订单 |
+
+> 可以用 `manager` 登录后访问「用户管理」，会看到 403 —— 这就是垂直越权被拦截的效果。
+
+---
+
+## 八、接口一览
+
+统一前缀 `/api`，响应格式 `{ code, message, data }`。
+
+### 认证
+
+| 方法 | 路径 | 说明 | 权限 |
+|---|---|---|---|
+| POST | `/auth/login` | 登录 | 公开 |
+| POST | `/auth/register` | 注册 | 公开 |
+| GET | `/auth/info` | 当前用户信息 | 登录 |
+| POST | `/auth/logout` | 退出 | 登录 |
+
+### 剧目
+
+| 方法 | 路径 | 说明 | 权限 |
+|---|---|---|---|
+| GET | `/plays` | 剧目列表 | 公开 |
+| GET | `/plays/{id}` | 剧目详情 | 公开 |
+| GET | `/admin/plays` | 后台列表（含下架） | `play:list` |
+| POST | `/admin/plays` | 新增 | `play:add` |
+| PUT | `/admin/plays/{id}` | 修改 | `play:edit` |
+| DELETE | `/admin/plays/{id}` | 删除 | `play:delete` |
+
+### 场次 / 座位
+
+| 方法 | 路径 | 说明 | 权限 |
+|---|---|---|---|
+| GET | `/sessions` | 场次列表 | 公开 |
+| GET | `/sessions/{id}` | 场次详情 | 公开 |
+| GET | `/sessions/{id}/seats` | 座位图 | 公开 |
+| GET | `/halls` | 演出厅列表 | 公开 |
+| GET | `/admin/sessions` | 后台场次列表 | `session:list` |
+| POST | `/admin/sessions` | 新增（自动生成座位） | `session:add` |
+| PUT | `/admin/sessions/{id}` | 修改 | `session:edit` |
+| DELETE | `/admin/sessions/{id}` | 删除 | `session:delete` |
+
+### 订单
+
+| 方法 | 路径 | 说明 | 权限 |
+|---|---|---|---|
+| POST | `/orders` | 选座下单 | 登录 |
+| GET | `/orders/my` | 我的订单 | 登录 |
+| GET | `/orders/{id}` | 订单详情 | 登录（校验归属） |
+| POST | `/orders/{id}/pay` | 支付 | 登录（校验归属） |
+| DELETE | `/orders/{id}` | 取消订单 | 登录（校验归属） |
+| GET | `/orders/admin/list` | 全部订单 | `order:list` |
+| POST | `/orders/admin/{id}/refund` | 退票 | `order:refund` |
+
+### 用户 / 角色 / 统计
+
+| 方法 | 路径 | 说明 | 权限 |
+|---|---|---|---|
+| GET/POST/PUT/DELETE | `/admin/users` | 用户管理 | `user:*` |
+| POST | `/admin/users/{id}/reset-password` | 重置密码 | `user:reset` |
+| GET | `/admin/roles` | 角色列表 | `role:list` |
+| GET | `/admin/permissions` | 全部权限 | `role:list` |
+| POST | `/admin/roles/assign` | 分配权限 | `role:assign` |
+| GET | `/admin/stat/overview` | 控制台统计 | `stat:view` |
+
+---
+
+## 九、项目结构
+
+```
+theater-system/
+├── sql/
+│   ├── 01_schema.sql            # 建库建表（11 张表）
+│   └── 02_data.sql              # 初始化数据（含座位与订单生成存储过程）
+│
+├── theater-backend/
+│   ├── pom.xml
+│   └── src/main/
+│       ├── java/com/theater/
+│       │   ├── TheaterApplication.java
+│       │   ├── annotation/       # @RequirePermission
+│       │   ├── common/           # Result / PageResult / 全局异常
+│       │   ├── config/           # MyBatis-Plus、跨域、拦截器注册
+│       │   ├── controller/       # 6 个 RESTful 控制器
+│       │   ├── dto/              # 请求参数对象
+│       │   ├── entity/           # 8 个实体
+│       │   ├── mapper/           # MyBatis-Plus Mapper（含关键 SQL）
+│       │   ├── security/         # JWT / LoginUser / 两个拦截器
+│       │   ├── service/          # 业务逻辑（订单防超卖在这里）
+│       │   ├── task/             # 超时订单定时任务
+│       │   └── vo/               # 返回视图对象
+│       └── resources/application.yml
+│
+└── theater-frontend/
+    ├── vite.config.js            # 含 /api 代理配置
+    └── src/
+        ├── api/                  # Axios 封装 + 接口定义
+        ├── layouts/              # 用户端 / 管理端布局
+        ├── router/               # 路由 + 登录/权限守卫
+        ├── store/                # Pinia 用户状态
+        └── views/                # 页面（含 admin 子目录）
+```
+
+---
+
+## 十、测试
+
+后端提供了一份自动化接口测试脚本，覆盖 32 个校验点：
+
+```bash
+cd theater-backend
+python test_api.py
+```
+
+覆盖内容：
+
+- 三种角色登录、错误密码拦截、未登录 401
+- 游客浏览剧目 / 场次 / 座位图
+- 下单 → 支付 → 查询全链路
+- **垂直越权**：普通用户 / 普通管理员访问后台接口 → 403
+- **水平越权**：用户 A 查看 / 取消用户 B 的订单 → 403
+- **并发抢座**：10 线程抢同一座位，只有 1 单成功
+- 跨场次座位注入、空座位列表等异常参数校验
+- 注册流程、后台统计
+
+实测结果：
+
+```
+测试结果：通过 32 项，失败 0 项
+```
+
+---
+
+## 十一、常见问题
+
+**Q：启动报 `Access denied for user 'root'@'localhost'`**
+A：`application.yml` 里的数据库密码不对，改成自己的。
+
+**Q：页面能打开但数据都是空的**
+A：后端没启动，或者 `02_data.sql` 没导入。检查 <http://localhost:8080/api/plays> 是否有返回。
+
+**Q：中文显示成乱码**
+A：导入 SQL 时漏了 `--default-character-set=utf8mb4`。重新导入即可，表结构本身是 utf8mb4。
+
+**Q：下单提示"座位已被他人选购"**
+A：这是正常的并发保护。刷新页面重新选座即可。演示数据里约 20% 的座位已被预置为已售状态。
+
+**Q：登录后一直跳回登录页**
+A：token 过期（默认 2 小时）。重新登录即可。也可以改 `application.yml` 里的 `expire-seconds`。
+
+---
+
+## 十二、后续可扩展方向
+
+- 接入真实支付（微信/支付宝沙箱）
+- 用 Redis 实现分布式锁替代数据库条件更新，支撑更高并发
+- 订单超时改用延迟队列（RabbitMQ / RocketMQ），精确到秒且不占数据库
+- 选座页接入 WebSocket 实时推送座位状态
+- 增加演出厅座位分区（VIP / 普通）与差异化定价
+- 引入 Elasticsearch 做剧目全文检索
+
+---
+
+## License
+
+MIT
