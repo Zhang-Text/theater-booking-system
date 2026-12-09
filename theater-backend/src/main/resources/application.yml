@@ -47,8 +47,8 @@ mybatis-plus:
 # 自定义 JWT 配置
 theater:
   jwt:
-    # 生产环境请改成环境变量注入，不要提交到仓库
-    secret: theater-booking-system-jwt-secret-key-2026-please-change-in-production
+    # 默认值仅供本地开发，部署时通过环境变量 JWT_SECRET 注入独立密钥
+    secret: ${JWT_SECRET:theater-booking-system-jwt-secret-key-2026-please-change-in-production}
     # token 有效期（秒），默认 2 小时
     expire-seconds: 7200
     header: Authorization

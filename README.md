@@ -1,5 +1,9 @@
 # 剧院票务管理系统（Theater Booking System）
 
+```bash
+git clone https://github.com/Zhang-Text/theater-booking-system.git
+```
+
 一个前后端分离的剧院在线购票系统，包含**观众购票端**与**运营管理后台**两套界面。
 后端基于 SpringBoot + MyBatis-Plus，实现 JWT 鉴权、RBAC 权限模型、选座下单、三层防超卖、订单快照与超时释放；前端使用 Vue3 + Element Plus。
 
