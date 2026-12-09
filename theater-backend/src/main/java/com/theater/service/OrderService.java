@@ -72,6 +72,12 @@ public class OrderService {
         if (session.getStartTime().isBefore(LocalDateTime.now())) {
             throw new BusinessException("该场次已开演，无法购票");
         }
+        // 场次还在售 ≠ 能买：剧目可能已经下架。
+        // 只校验场次状态的话，直接拿旧的场次链接照样能下单，下架就形同虚设。
+        TheaterPlay sellingPlay = playMapper.selectById(session.getPlayId());
+        if (sellingPlay == null || sellingPlay.getStatus() == null || sellingPlay.getStatus() != 1) {
+            throw new BusinessException("该剧目已下架，暂不可购票");
+        }
 
         // ---------- 2. 座位去重与数量校验 ----------
         List<Long> seatIds = new ArrayList<>(dto.getSeatIds());
@@ -109,7 +115,7 @@ public class OrderService {
         }
 
         // ---------- 5. 组装订单快照 ----------
-        TheaterPlay play = playMapper.selectById(session.getPlayId());
+        TheaterPlay play = sellingPlay;
         TheaterHall hall = hallMapper.selectById(session.getHallId());
         StringBuilder labels = new StringBuilder();
         for (int i = 0; i < seats.size(); i++) {

@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -29,11 +30,18 @@ public class SessionService {
     private final TheaterHallMapper hallMapper;
     private final TheaterOrderMapper orderMapper;
 
+    /**
+     * 分页查询
+     *
+     * @param onlyOnSalePlay 前台传 true：只返回「上架且未删除」剧目的场次；
+     *                       后台传 false：下架剧目的场次也要能看到，方便排查
+     */
     public PageResult<TheaterSession> page(int pageNum, int pageSize, Long playId,
-                                           Integer status, Boolean onlyFuture, String keyword) {
+                                           Integer status, Boolean onlyFuture, String keyword,
+                                           boolean onlyOnSalePlay) {
         Page<TheaterSession> page = new Page<>(pageNum, pageSize);
         PageResult<TheaterSession> result = PageResult.of(
-                sessionMapper.selectSessionPage(page, playId, status, onlyFuture, keyword));
+                sessionMapper.selectSessionPage(page, playId, status, onlyFuture, keyword, onlyOnSalePlay));
         // 计算剩余座位，前端展示「余票 X 张」
         result.getList().forEach(s -> {
             int total = s.getTotalSeats() == null ? 0 : s.getTotalSeats();
@@ -73,6 +81,10 @@ public class SessionService {
         }
         TheaterPlay play = playMapper.selectById(session.getPlayId());
         TheaterHall hall = hallMapper.selectById(session.getHallId());
+        // 剧目不在了或已下架，选座页直接拦住，而不是让用户选完座位才在下单时报错
+        if (play == null || play.getStatus() == null || play.getStatus() != 1) {
+            throw new BusinessException("该剧目已下架，暂不可购票");
+        }
         List<TheaterSessionSeat> seats = seatMapper.selectBySessionId(sessionId);
 
         SeatMapVO vo = new SeatMapVO();
@@ -136,6 +148,11 @@ public class SessionService {
         session.setTotalSeats(total);
         session.setSoldSeats(0);
         session.setStatus(dto.getStatus() == null ? 1 : dto.getStatus());
+        // 一个厅同一时段只能演一场，否则会出现「厅 1 在 19:00 同时演两场」这种排期事故。
+        // 停售场次不占厅，不参与冲突判断。
+        if (session.getStatus() == 1) {
+            checkHallConflict(dto.getHallId(), session.getStartTime(), session.getEndTime(), null);
+        }
         sessionMapper.insert(session);
 
         // 批量生成座位
@@ -172,6 +189,13 @@ public class SessionService {
         session.setPrice(dto.getPrice());
         session.setStatus(dto.getStatus());
 
+        // 改时间也要查冲突，排除自己这条（否则跟自己比一定冲突）。
+        // 只有在售场次才占厅；把一场改成「停售」不应该因为冲突被挡住。
+        Integer effectiveStatus = dto.getStatus() == null ? exists.getStatus() : dto.getStatus();
+        if (effectiveStatus != null && effectiveStatus == 1) {
+            checkHallConflict(dto.getHallId(), session.getStartTime(), session.getEndTime(), dto.getId());
+        }
+
         // 换演出厅是危险操作：座位是按厅的行列数预生成的，
         // 只改 hall_id 不改座位，会出现「总座位数 192 但座位图只有 8×12」的脏数据。
         boolean hallChanged = !exists.getHallId().equals(dto.getHallId());
@@ -193,6 +217,23 @@ public class SessionService {
             session.setSoldSeats(0);
         }
         sessionMapper.updateById(session);
+    }
+
+    /**
+     * 校验同一个演出厅在指定时间段内是否已有其它在售场次
+     * <p>
+     * 用区间重叠判断（start &lt; other.end 且 end &gt; other.start），
+     * 而不是简单的「开演时间相同」—— 一场 19:00-21:30 的戏，
+     * 再排一场 20:00 的同样冲突。
+     */
+    private void checkHallConflict(Long hallId, LocalDateTime start, LocalDateTime end, Long excludeId) {
+        Integer conflict = sessionMapper.countHallConflict(hallId, start, end, excludeId);
+        if (conflict != null && conflict > 0) {
+            DateTimeFormatter hm = DateTimeFormatter.ofPattern("MM-dd HH:mm");
+            throw BusinessException.conflict("该演出厅 "
+                    + start.format(hm) + " ~ " + end.format(DateTimeFormatter.ofPattern("HH:mm"))
+                    + " 已有 " + conflict + " 场排期，请换个时间或演出厅");
+        }
     }
 
     /** 按演出厅的行列数生成整场座位 */

@@ -31,7 +31,7 @@ public class SessionController {
                                                    @RequestParam(defaultValue = "50") int pageSize,
                                                    @RequestParam(required = false) Long playId,
                                                    @RequestParam(defaultValue = "true") Boolean onlyFuture) {
-        return Result.success(sessionService.page(pageNum, pageSize, playId, 1, onlyFuture, null));
+        return Result.success(sessionService.page(pageNum, pageSize, playId, 1, onlyFuture, null, true));
     }
 
     /** 场次详情 */
@@ -62,7 +62,7 @@ public class SessionController {
                                                         @RequestParam(required = false) Long playId,
                                                         @RequestParam(required = false) Integer status,
                                                         @RequestParam(required = false) String keyword) {
-        return Result.success(sessionService.page(pageNum, pageSize, playId, status, null, keyword));
+        return Result.success(sessionService.page(pageNum, pageSize, playId, status, null, keyword, false));
     }
 
     /** 新增场次（会自动按厅生成座位） */

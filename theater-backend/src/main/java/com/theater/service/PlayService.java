@@ -35,6 +35,10 @@ public class PlayService {
         if (play == null) {
             throw new BusinessException("剧目不存在或已下架");
         }
+        // 下架剧目不应该还能通过旧链接打开详情页
+        if (play.getStatus() == null || play.getStatus() != 1) {
+            throw new BusinessException("该剧目已下架");
+        }
         // 补充在售场次信息，详情页要展示
         Integer count = playMapper.countSellingSessions(id);
         play.setSessionCount(count == null ? 0 : count);

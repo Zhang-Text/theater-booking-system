@@ -7,6 +7,8 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
+import java.time.LocalDateTime;
+
 /**
  * 场次 Mapper
  */
@@ -43,6 +45,9 @@ public interface TheaterSessionMapper extends BaseMapper<TheaterSession> {
             "  <if test='playId != null'> AND s.play_id = #{playId} </if>" +
             "  <if test='status != null'> AND s.status = #{status} </if>" +
             "  <if test='onlyFuture != null and onlyFuture'> AND s.start_time &gt; NOW() </if>" +
+            // 前台必须连剧目状态一起看：只按 s.status 过滤的话，
+            // 剧目下架后它的场次仍会出现在前台，买家照样能下单
+            "  <if test='onlyOnSalePlay != null and onlyOnSalePlay'> AND p.status = 1 AND p.deleted = 0 </if>" +
             "  <if test='keyword != null and keyword != \"\"'> AND p.title LIKE CONCAT('%', #{keyword}, '%') </if>" +
             "</where>" +
             "ORDER BY s.start_time ASC" +
@@ -51,5 +56,24 @@ public interface TheaterSessionMapper extends BaseMapper<TheaterSession> {
                                             @Param("playId") Long playId,
                                             @Param("status") Integer status,
                                             @Param("onlyFuture") Boolean onlyFuture,
-                                            @Param("keyword") String keyword);
+                                            @Param("keyword") String keyword,
+                                            @Param("onlyOnSalePlay") Boolean onlyOnSalePlay);
+
+    /**
+     * 统计同一演出厅在指定时间段内的其它场次数量
+     * <p>
+     * 判定区间重叠用 start &lt; other.end AND end &gt; other.start，
+     * 不能只比 start_time 相等 —— 那样 19:00 演到 21:30、20:00 再排一场会漏过去。
+     * 已停售（status=0）的场次不再占用厅，不参与冲突判断。
+     */
+    @Select("<script>" +
+            "SELECT COUNT(*) FROM theater_session " +
+            "WHERE hall_id = #{hallId} AND status = 1 " +
+            "  AND start_time &lt; #{endTime} AND end_time &gt; #{startTime} " +
+            "<if test='excludeId != null'> AND id != #{excludeId} </if>" +
+            "</script>")
+    Integer countHallConflict(@Param("hallId") Long hallId,
+                              @Param("startTime") LocalDateTime startTime,
+                              @Param("endTime") LocalDateTime endTime,
+                              @Param("excludeId") Long excludeId);
 }
