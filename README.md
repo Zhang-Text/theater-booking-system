@@ -252,7 +252,7 @@ if (!order.getUserId().equals(currentUserId)) {
 | 文件类型 | 后缀白名单（jpg/jpeg/png/webp/gif）+ Content-Type 双校验，拒绝 txt / jsp / php |
 | 文件名 | 后端用 UUID 重新生成，不信任前端传来的原始名，杜绝 `../../` 路径穿越 |
 
-两个实际踩过的坑：
+两个实现细节：
 
 - 相对路径直接 `transferTo` 会以容器临时目录为基准，必须传 `getAbsoluteFile()`，否则文件存到意想不到的地方；
 - 静态资源目录不能手拼 `"file:" + path`，Windows 下的盘符和空格会 404，要用 `Paths.get(path).toUri()` 转成 `file:///D:/.../uploads/`。

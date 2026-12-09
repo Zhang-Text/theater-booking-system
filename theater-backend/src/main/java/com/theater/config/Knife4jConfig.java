@@ -57,7 +57,7 @@ public class Knife4jConfig {
     /**
      * 分组：把「前台」和「后台」分开
      * <p>
-     * 好处是答辩演示时界面清爽 —— 面试官不用在一堆 admin 接口里找购票接口。
+     * 前台购票和后台管理分开，调试时不用在一堆 admin 接口里找购票接口。
      */
     @Bean
     public GroupedOpenApi frontApi() {
