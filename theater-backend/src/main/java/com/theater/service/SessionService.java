@@ -139,19 +139,7 @@ public class SessionService {
         sessionMapper.insert(session);
 
         // 批量生成座位
-        List<TheaterSessionSeat> seats = new ArrayList<>(total);
-        for (int r = 1; r <= hall.getRowCount(); r++) {
-            for (int c = 1; c <= hall.getColCount(); c++) {
-                TheaterSessionSeat seat = new TheaterSessionSeat();
-                seat.setSessionId(session.getId());
-                seat.setSeatRow(r);
-                seat.setSeatCol(c);
-                seat.setSeatLabel(r + "排" + c + "座");
-                seat.setStatus(0);
-                seats.add(seat);
-            }
-        }
-        seatMapper.insertBatch(seats);
+        seatMapper.insertBatch(buildSeats(session.getId(), hall));
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -163,11 +151,11 @@ public class SessionService {
         if (exists == null) {
             throw new BusinessException("场次不存在");
         }
-
-        // 已经卖出去的场次不允许换厅，否则座位数对不上，历史订单的座位标签也会错乱
-        int sold = seatMapper.countSold(dto.getId());
-        if (sold > 0 && !exists.getHallId().equals(dto.getHallId())) {
-            throw new BusinessException("该场次已售出 " + sold + " 张票，不允许更换演出厅");
+        if (dto.getStartTime() == null) {
+            throw new BusinessException("请选择开演时间");
+        }
+        if (dto.getStartTime().isBefore(LocalDateTime.now())) {
+            throw new BusinessException("开演时间不能早于当前时间");
         }
 
         TheaterPlay play = playMapper.selectById(dto.getPlayId());
@@ -183,7 +171,45 @@ public class SessionService {
         session.setEndTime(dto.getStartTime().plusMinutes(play.getDuration()));
         session.setPrice(dto.getPrice());
         session.setStatus(dto.getStatus());
+
+        // 换演出厅是危险操作：座位是按厅的行列数预生成的，
+        // 只改 hall_id 不改座位，会出现「总座位数 192 但座位图只有 8×12」的脏数据。
+        boolean hallChanged = !exists.getHallId().equals(dto.getHallId());
+        if (hallChanged) {
+            TheaterHall hall = hallMapper.selectById(dto.getHallId());
+            if (hall == null) {
+                throw new BusinessException("演出厅不存在");
+            }
+            int unavailable = seatMapper.countUnavailable(dto.getId());
+            if (unavailable > 0) {
+                throw BusinessException.conflict(
+                        "该场次已有 " + unavailable + " 个座位被锁定或售出，不能更换演出厅");
+            }
+            // 没人占座，可以安全重建座位图
+            seatMapper.deleteBySessionId(dto.getId());
+            int total = hall.getRowCount() * hall.getColCount();
+            seatMapper.insertBatch(buildSeats(dto.getId(), hall));
+            session.setTotalSeats(total);
+            session.setSoldSeats(0);
+        }
         sessionMapper.updateById(session);
+    }
+
+    /** 按演出厅的行列数生成整场座位 */
+    private List<TheaterSessionSeat> buildSeats(Long sessionId, TheaterHall hall) {
+        List<TheaterSessionSeat> seats = new ArrayList<>(hall.getRowCount() * hall.getColCount());
+        for (int r = 1; r <= hall.getRowCount(); r++) {
+            for (int c = 1; c <= hall.getColCount(); c++) {
+                TheaterSessionSeat seat = new TheaterSessionSeat();
+                seat.setSessionId(sessionId);
+                seat.setSeatRow(r);
+                seat.setSeatCol(c);
+                seat.setSeatLabel(r + "排" + c + "座");
+                seat.setStatus(0);
+                seats.add(seat);
+            }
+        }
+        return seats;
     }
 
     /**

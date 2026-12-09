@@ -164,7 +164,9 @@ async function load() {
   loading.value = true
   try {
     const res = await statApi.overview()
-    stat.value = res.data
+    stat.value = res.data || {}
+  } catch (e) {
+    stat.value = {}
   } finally {
     loading.value = false
   }

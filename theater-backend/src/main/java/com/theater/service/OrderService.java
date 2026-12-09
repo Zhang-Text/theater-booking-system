@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.theater.common.BusinessException;
+import com.theater.common.OrderExpiredException;
 import com.theater.common.PageResult;
 import com.theater.dto.OrderCreateDTO;
 import com.theater.entity.*;
@@ -22,6 +23,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 订单服务 —— 系统的核心
@@ -93,7 +95,7 @@ public class OrderService {
                 throw new BusinessException("座位与场次不匹配");
             }
             if (seat.getStatus() != 0) {
-                throw new BusinessException("座位「" + seat.getSeatLabel() + "」已被他人选购，请重新选座");
+                throw BusinessException.conflict("座位「" + seat.getSeatLabel() + "」已被他人选购，请重新选座");
             }
         }
         // 按排、座排序，保证座位标签和订单展示顺序稳定
@@ -103,7 +105,7 @@ public class OrderService {
         // ---------- 4. 第一层防护：扣减余票（原子条件更新）----------
         int affected = sessionMapper.increaseSoldSeats(session.getId(), seats.size());
         if (affected == 0) {
-            throw new BusinessException("该场次余票不足，请选择其他场次");
+            throw BusinessException.conflict("该场次余票不足，请选择其他场次");
         }
 
         // ---------- 5. 组装订单快照 ----------
@@ -146,7 +148,7 @@ public class OrderService {
             if (locked == 0) {
                 // 抛异常触发整个事务回滚：
                 // 已扣的余票、已插入的订单、已锁的其他座位全部撤销
-                throw new BusinessException("座位「" + seat.getSeatLabel() + "」刚被他人抢走，请重新选座");
+                throw BusinessException.conflict("座位「" + seat.getSeatLabel() + "」刚被他人抢走，请重新选座");
             }
         }
 
@@ -158,34 +160,51 @@ public class OrderService {
     // =================================================================
     //  二、支付（模拟支付）
     // =================================================================
-    @Transactional(rollbackFor = Exception.class)
+
+    /**
+     * 支付
+     * <p>
+     * 这里的两个坑都踩过：
+     * 1) 订单已超时：要「先取消并释放座位，再返回失败」。如果直接抛普通异常，
+     *    事务回滚会把取消动作一起 undo，用户看到「已超时取消」但库里还是待支付。
+     *    所以抛 OrderExpiredException 并声明 noRollbackFor，让取消动作正常提交。
+     * 2) 用户连点两次支付：不能只查状态再更新，必须用「带状态条件的更新」抢占，
+     *    影响行数为 0 说明已被别的请求改过状态。
+     */
+    @Transactional(rollbackFor = Exception.class, noRollbackFor = OrderExpiredException.class)
     public TheaterOrder pay(Long orderId, Long userId) {
         TheaterOrder order = getOwnOrder(orderId, userId);
 
         if (order.getStatus() != TheaterOrder.STATUS_UNPAID) {
-            throw new BusinessException("当前订单状态不可支付");
+            throw BusinessException.conflict("当前订单状态不可支付，请刷新后重试");
         }
-        if (order.getExpireTime().isBefore(LocalDateTime.now())) {
-            // 已超时，顺手取消掉，避免用户看到「待支付」却无法付款
-            cancelInternal(order, true);
-            throw new BusinessException("订单已超时取消，请重新下单");
-        }
-
-        // 座位：锁定 -> 已售
-        int confirmed = seatMapper.confirmSeatsByOrder(orderId);
-        if (confirmed == 0) {
-            throw new BusinessException("订单座位已失效，请重新下单");
+        if (order.getExpireTime() != null && order.getExpireTime().isBefore(LocalDateTime.now())) {
+            // 先真正取消（释放座位、回补余票），再抛不触发回滚的异常
+            closeOrder(order, TheaterOrder.STATUS_UNPAID, "超时未支付");
+            throw new OrderExpiredException("订单已超时取消，座位已释放，请重新下单");
         }
 
+        // 状态抢占：只有仍然处于「待支付」的订单才能被置为已支付
         TheaterOrder update = new TheaterOrder();
         update.setId(orderId);
         update.setStatus(TheaterOrder.STATUS_PAID);
         update.setPayAmount(order.getTotalAmount());
         update.setPayTime(LocalDateTime.now());
-        orderMapper.updateById(update);
+        int changed = orderMapper.update(update, Wrappers.<TheaterOrder>lambdaUpdate()
+                .eq(TheaterOrder::getId, orderId)
+                .eq(TheaterOrder::getStatus, TheaterOrder.STATUS_UNPAID));
+        if (changed == 0) {
+            throw BusinessException.conflict("订单状态已变化，请刷新后重试");
+        }
+
+        // 座位：锁定 -> 已售。数量对不上说明座位已被超时任务释放，回滚整笔支付
+        int confirmed = seatMapper.confirmSeatsByOrder(orderId);
+        if (confirmed == 0) {
+            throw BusinessException.conflict("订单座位已失效，请重新下单");
+        }
 
         order.setStatus(TheaterOrder.STATUS_PAID);
-        order.setPayAmount(order.getTotalAmount());
+        order.setPayAmount(update.getPayAmount());
         order.setPayTime(update.getPayTime());
         log.info("支付成功 orderNo={} amount={}", order.getOrderNo(), order.getTotalAmount());
         return order;
@@ -200,9 +219,11 @@ public class OrderService {
     public void cancel(Long orderId, Long userId) {
         TheaterOrder order = getOwnOrder(orderId, userId);
         if (order.getStatus() != TheaterOrder.STATUS_UNPAID) {
-            throw new BusinessException("仅待支付订单可以取消");
+            throw BusinessException.conflict("仅待支付订单可以取消，请刷新后重试");
         }
-        cancelInternal(order, false);
+        if (!closeOrder(order, TheaterOrder.STATUS_UNPAID, "用户主动取消")) {
+            throw BusinessException.conflict("订单状态已变化，请刷新后重试");
+        }
     }
 
     /** 管理员退票：已支付订单退款并释放座位 */
@@ -213,34 +234,46 @@ public class OrderService {
             throw new BusinessException("订单不存在");
         }
         if (order.getStatus() != TheaterOrder.STATUS_PAID) {
-            throw new BusinessException("仅已支付订单可以退票");
+            throw BusinessException.conflict("仅已支付订单可以退票，请刷新后重试");
         }
-        if (order.getSessionTime().isBefore(LocalDateTime.now())) {
+        if (order.getSessionTime() != null && order.getSessionTime().isBefore(LocalDateTime.now())) {
             throw new BusinessException("演出已开始，无法退票");
         }
-        cancelInternal(order, true);
+        if (!closeOrder(order, TheaterOrder.STATUS_PAID, "管理员退票")) {
+            throw BusinessException.conflict("订单状态已变化，请刷新后重试");
+        }
         log.info("退票成功 orderNo={} amount={}", order.getOrderNo(), order.getPayAmount());
     }
 
     /**
-     * 取消订单的统一实现
+     * 关闭订单的统一实现（取消 / 退票 / 超时）
      * <p>
-     * 顺序很重要：先释放座位拿到真实数量，再归还余票。
-     * releaseSeatsByOrder 返回的影响行数就是这张订单实际锁住的座位数，
-     * 用它来归还余票，比用 order.quantity 更准确（避免数量不一致时把 sold_seats 扣错）。
+     * 必须「先按期望状态条件更新，再动座位」：
+     * 只有把 status 从 expectedStatus 改成「已取消」成功的那一个线程，
+     * 才有资格释放座位、回补余票。这样即使「支付」和「超时取消」同时发生，
+     * 也只会有一方生效，不会出现已付款订单被定时任务退款、或座位被重复回补。
+     *
+     * @param expectedStatus 期望的原状态（待支付 0 / 已支付 1）
+     * @return true 本次调用真正完成了关闭；false 说明状态已被其他请求改变
      */
-    private void cancelInternal(TheaterOrder order, boolean system) {
-        int released = seatMapper.releaseSeatsByOrder(order.getId());
-        if (released > 0) {
-            sessionMapper.decreaseSoldSeats(order.getSessionId(), released);
-        }
+    private boolean closeOrder(TheaterOrder order, int expectedStatus, String reason) {
         TheaterOrder update = new TheaterOrder();
         update.setId(order.getId());
         update.setStatus(TheaterOrder.STATUS_CANCELLED);
         update.setCancelTime(LocalDateTime.now());
-        orderMapper.updateById(update);
-        log.info("订单已取消 orderNo={} 释放座位={} cause={}",
-                order.getOrderNo(), released, system ? "系统/退款" : "用户主动");
+        int changed = orderMapper.update(update, Wrappers.<TheaterOrder>lambdaUpdate()
+                .eq(TheaterOrder::getId, order.getId())
+                .eq(TheaterOrder::getStatus, expectedStatus));
+        if (changed == 0) {
+            return false;
+        }
+        // 释放座位拿到真实数量，用它回补余票，比用 order.quantity 更准确
+        int released = seatMapper.releaseSeatsByOrder(order.getId());
+        if (released > 0) {
+            sessionMapper.decreaseSoldSeats(order.getSessionId(), released);
+        }
+        log.info("订单已关闭 orderNo={} 释放座位={} 原因={}", order.getOrderNo(), released, reason);
+        return true;
     }
 
     /**
@@ -253,8 +286,20 @@ public class OrderService {
         if (order == null || order.getStatus() != TheaterOrder.STATUS_UNPAID) {
             return 0;
         }
-        cancelInternal(order, true);
-        return 1;
+        return closeOrder(order, TheaterOrder.STATUS_UNPAID, "超时未支付") ? 1 : 0;
+    }
+
+    /**
+     * 定时任务调用：把演出已结束的已支付订单标记为「已完成」
+     * <p>
+     * 之前系统里状态 3 只在初始化数据里出现过，真实下单的订单永远停在「已支付」，
+     * 前台「已完成」标签页永远是空的 —— 这是一个真实的功能缺口。
+     *
+     * @return 本次标记完成的数量
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public int markCompleted() {
+        return orderMapper.markCompletedOrders();
     }
 
     // =================================================================
@@ -312,11 +357,22 @@ public class OrderService {
     //  五、工具
     // =================================================================
 
-    /** 订单号：TH + 年月日时分秒 + 4 位随机数，业务唯一 */
+    /**
+     * 订单号：TH + 毫秒时间戳(17) + 4 位进程内自增序号
+     * <p>
+     * 为什么不用「秒级时间 + 4 位随机数」：
+     * 那样同一秒内的订单只有 9000 个随机空间，并发下单时撞号（唯一索引报错）是迟早的事。
+     * 换成毫秒 + 原子自增，同一 JVM 内严格不重复；多实例部署时再由
+     * GlobalExceptionHandler 捕获 DuplicateKeyException 兜底。
+     * 总长度 23 位，符合 order_no VARCHAR(32)。
+     */
+    private static final AtomicInteger ORDER_SEQ =
+            new AtomicInteger(ThreadLocalRandom.current().nextInt(10000));
+
     private String generateOrderNo() {
-        String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
-        int random = ThreadLocalRandom.current().nextInt(1000, 9999);
-        return "TH" + time + random;
+        String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS"));
+        int seq = Math.floorMod(ORDER_SEQ.getAndIncrement(), 10000);
+        return "TH" + time + String.format("%04d", seq);
     }
 
     /** 统计待支付订单数（前端提示「您有 X 笔订单待支付」） */

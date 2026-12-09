@@ -193,6 +193,9 @@ async function load() {
     const res = await sessionApi.seats(sessionId.value)
     seatMap.value = res.data
     seats.value = res.data.seats || []
+  } catch (e) {
+    seatMap.value = {}
+    seats.value = []
   } finally {
     loading.value = false
   }
@@ -224,10 +227,11 @@ async function submit() {
       await orderApi.pay(order.id)
       ElMessage.success('支付成功，请凭订单号入场')
     } catch (e) {
-      // 用户点了稍后支付，属于正常流程
-      if (e !== 'cancel') {
-        /* 支付失败提示已由拦截器处理 */
+      // 用户选了「稍后支付」：座位已锁定，必须明确告知截止时间，否则用户以为没下单成功
+      if (e === 'cancel' || e === 'close') {
+        ElMessage.info('座位已为你锁定 15 分钟，请在「我的订单」中尽快完成支付')
       }
+      // 其余情况（支付失败）提示已由请求拦截器统一弹出
     }
     router.replace('/orders')
   } catch (e) {

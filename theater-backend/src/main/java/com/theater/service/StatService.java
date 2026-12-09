@@ -13,7 +13,6 @@ import com.theater.vo.StatVO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
@@ -39,13 +38,8 @@ public class StatService {
         vo.setTotalSessions(sessionMapper.selectCount(Wrappers.<TheaterSession>lambdaQuery()));
         vo.setTotalOrders(orderMapper.selectCount(Wrappers.<TheaterOrder>lambdaQuery()));
 
-        // 累计销售额
-        List<TheaterOrder> paid = orderMapper.selectList(
-                Wrappers.<TheaterOrder>lambdaQuery().in(TheaterOrder::getStatus, 1, 3));
-        BigDecimal total = paid.stream()
-                .map(o -> o.getPayAmount() == null ? BigDecimal.ZERO : o.getPayAmount())
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        vo.setTotalAmount(total);
+        // 累计销售额：交给数据库 SUM，避免把上万条订单读进 JVM 再累加
+        vo.setTotalAmount(orderMapper.sumTotalAmount());
 
         vo.setTopPlays(orderMapper.selectTopPlays());
         vo.setWeekSales(orderMapper.selectWeekSales());

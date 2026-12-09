@@ -52,7 +52,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
 import { orderApi } from '@/api'
@@ -87,6 +87,10 @@ function handleCommand(cmd) {
 }
 
 onMounted(loadUnpaid)
+
+// 路由变化时刷新待支付角标：下单、支付、取消之后都要跟着变，
+// 只在 onMounted 拉一次会出现「刚付完款角标还挂着 1」的问题
+watch(() => route.fullPath, loadUnpaid)
 </script>
 
 <style scoped>

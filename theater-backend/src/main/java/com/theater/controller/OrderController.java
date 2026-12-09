@@ -56,7 +56,10 @@ public class OrderController {
     /** 订单详情（内部会校验归属） */
     @GetMapping("/{id}")
     public Result<TheaterOrder> detail(@PathVariable Long id) {
-        boolean admin = LoginUser.get() != null && LoginUser.get().isSuperAdmin();
+        // 「后台视角」按权限判断，而不是只认超级管理员：
+        // 否则普通管理员（有 order:list）点开任意订单详情都会被 403 挡住
+        LoginUser current = LoginUser.get();
+        boolean admin = current != null && current.hasPermission("order:list");
         return Result.success(orderService.detail(id, admin));
     }
 

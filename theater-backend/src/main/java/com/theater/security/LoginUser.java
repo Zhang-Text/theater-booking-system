@@ -61,4 +61,16 @@ public class LoginUser {
     public boolean isSuperAdmin() {
         return roleCodes != null && roleCodes.contains("SUPER_ADMIN");
     }
+
+    /**
+     * 是否拥有某个权限码（超级管理员默认拥有全部）
+     * 用于 Controller 里区分「后台视角」和「普通用户视角」，
+     * 比只判断 isSuperAdmin() 更准确：普通管理员也该能看后台数据。
+     */
+    public boolean hasPermission(String code) {
+        if (isSuperAdmin()) {
+            return true;
+        }
+        return code != null && permissionCodes != null && permissionCodes.contains(code);
+    }
 }

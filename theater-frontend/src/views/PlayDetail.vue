@@ -135,6 +135,9 @@ async function load() {
     const sres = await sessionApi.list({ playId: id, onlyFuture: true, pageSize: 100 })
     // 只保留还有余票或在售的场次
     sessions.value = (sres.data.list || []).filter((s) => s.status === 1)
+  } catch (e) {
+    // 剧目不存在 / 网络异常：页面展示空态，提示已由拦截器弹出
+    sessions.value = []
   } finally {
     loading.value = false
   }

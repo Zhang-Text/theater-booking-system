@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.theater.entity.TheaterOrder;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -42,10 +43,31 @@ public interface TheaterOrderMapper extends BaseMapper<TheaterOrder> {
             "WHERE status = 0 AND expire_time < NOW() LIMIT 200")
     List<TheaterOrder> selectTimeoutOrders();
 
+    /**
+     * 把「已支付且演出已结束」的订单标记为已完成（状态 1 -> 3）
+     * <p>
+     * 用 JOIN theater_session 取 end_time，而不是拿 session_time 比较：
+     * 开演那一刻只是开始，演完才算完成，否则一开演订单就变「已完成」，
+     * 用户还没入场就看到已完成，观感很怪。
+     */
+    @Update("UPDATE theater_order o JOIN theater_session s ON s.id = o.session_id " +
+            "SET o.status = 3 " +
+            "WHERE o.status = 1 AND s.end_time < NOW()")
+    int markCompletedOrders();
+
     /** 统计今日销售额（只算已支付/已完成） */
     @Select("SELECT IFNULL(SUM(pay_amount), 0) FROM theater_order " +
             "WHERE status IN (1, 3) AND DATE(pay_time) = CURDATE()")
     java.math.BigDecimal sumTodayAmount();
+
+    /**
+     * 累计销售额
+     * <p>
+     * 用 SQL 聚合而不是「查出全部已支付订单再在 Java 里累加」：
+     * 后者在订单量上万时会把整表加载进内存，是典型的性能坑。
+     */
+    @Select("SELECT IFNULL(SUM(pay_amount), 0) FROM theater_order WHERE status IN (1, 3)")
+    java.math.BigDecimal sumTotalAmount();
 
     /** 统计今日订单数 */
     @Select("SELECT COUNT(*) FROM theater_order WHERE DATE(create_time) = CURDATE()")

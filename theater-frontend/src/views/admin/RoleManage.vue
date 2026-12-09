@@ -167,8 +167,12 @@ async function selectRole(r) {
     checkedIds.value = permissions.value.map((p) => p.id)
     return
   }
-  const res = await roleApi.rolePermissions(r.id)
-  checkedIds.value = res.data || []
+  try {
+    const res = await roleApi.rolePermissions(r.id)
+    checkedIds.value = res.data || []
+  } catch (e) {
+    checkedIds.value = []
+  }
 }
 
 async function save() {
@@ -180,6 +184,8 @@ async function save() {
       permissionIds: checkedIds.value
     })
     ElMessage.success('权限分配成功，相关用户下次请求即生效')
+  } catch (e) {
+    /* 提示已由拦截器弹出 */
   } finally {
     saving.value = false
   }
@@ -188,9 +194,10 @@ async function save() {
 onMounted(async () => {
   loading.value = true
   try {
-    await loadPerms()
-    await loadRoles()
+    await Promise.allSettled([loadPerms(), loadRoles()])
     if (roles.value.length) await selectRole(roles.value[0])
+  } catch (e) {
+    /* 无权限时页面展示空态，提示已由请求拦截器处理 */
   } finally {
     loading.value = false
   }

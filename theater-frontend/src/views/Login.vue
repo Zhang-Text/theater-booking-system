@@ -8,7 +8,7 @@
             <span>星光剧院</span>
           </div>
           <h1>让每一次入场<br />都值得期待</h1>
-          <p class="sub">22 部经典剧目 · 4 个专业演出厅<br />在线选座，15 分钟内锁定心仪座位</p>
+          <p class="sub">经典剧目常驻 · 多个专业演出厅<br />在线选座，15 分钟内锁定心仪座位</p>
           <ul class="points">
             <li><el-icon><Check /></el-icon> 实时座位图，售出即变灰</li>
             <li><el-icon><Check /></el-icon> 下单锁座，超时自动释放</li>

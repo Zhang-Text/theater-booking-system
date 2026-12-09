@@ -123,6 +123,9 @@ async function load() {
     const res = await orderApi.adminList(query)
     rows.value = res.data.list || []
     total.value = res.data.total || 0
+  } catch (e) {
+    rows.value = []
+    total.value = 0
   } finally {
     loading.value = false
   }
@@ -170,8 +173,12 @@ async function refund(row) {
   } catch (e) {
     return
   }
-  await orderApi.refund(row.id)
-  ElMessage.success('退票成功')
+  try {
+    await orderApi.refund(row.id)
+    ElMessage.success('退票成功')
+  } catch (e) {
+    /* 例如演出已开始、订单状态已变化，提示已由拦截器弹出 */
+  }
   load()
 }
 

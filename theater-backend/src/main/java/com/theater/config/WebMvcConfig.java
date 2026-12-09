@@ -29,6 +29,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
                         "/plays",            // 剧目列表允许游客浏览
                         "/plays/*",          // 剧目详情允许游客浏览
                         "/sessions",         // 场次列表允许游客浏览
+                        "/sessions/*",       // 场次详情允许游客浏览（此前漏配，导致游客看详情 401）
                         "/sessions/*/seats", // 座位图允许游客查看
                         "/halls",
                         "/error",

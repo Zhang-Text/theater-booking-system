@@ -56,12 +56,28 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
 
 const router = useRouter()
 const userStore = useUserStore()
+
+/**
+ * 进后台时同步一次最新权限
+ * 否则管理员在「角色权限」页改完配置，当前账号的菜单要重新登录才会更新，
+ * 看着像「改了没生效」。
+ */
+onMounted(async () => {
+  if (!userStore.isLogin) {
+    router.push('/login')
+    return
+  }
+  await userStore.refresh()
+  if (!userStore.isAdmin) {
+    router.push('/')
+  }
+})
 
 const allMenus = [
   { path: '/admin/dashboard', title: '控制台', icon: 'DataLine', perm: 'stat:view' },

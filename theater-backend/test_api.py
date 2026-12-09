@@ -202,6 +202,16 @@ check("新用户注册成功", r.get("code") == 200, str(r)[:200])
 new_token = login(name)
 check("新用户可登录", new_token is not None)
 
+# 用完即删：每跑一次测试就留一个 testXXXXX 账号，数据库会被垃圾数据污染
+st, r = req("GET", "/admin/users?pageSize=50&keyword=" + name, None, admin_token)
+registered_id = None
+for u in (r.get("data", {}).get("list") or []):
+    if u.get("username") == name:
+        registered_id = u["id"]
+if registered_id:
+    st, r = req("DELETE", "/admin/users/%d" % registered_id, None, admin_token)
+    check("测试账号已清理", r.get("code") == 200, str(r)[:200])
+
 print("\n" + "=" * 60)
 print("11. 后台统计")
 print("=" * 60)

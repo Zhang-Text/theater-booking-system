@@ -172,6 +172,10 @@ async function load() {
     const res = await playApi.adminList(query)
     rows.value = res.data.list || []
     total.value = res.data.total || 0
+  } catch (e) {
+    // 无权限或接口异常：保留空列表，提示已由请求拦截器弹出
+    rows.value = []
+    total.value = 0
   } finally {
     loading.value = false
   }

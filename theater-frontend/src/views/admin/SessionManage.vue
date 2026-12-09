@@ -188,12 +188,14 @@ function progressColor(row) {
 }
 
 async function loadOptions() {
-  const [pres, hres] = await Promise.all([
+  // 用 allSettled：剧目下拉需要 play:list，演出厅是公开接口。
+  // 万一账号没有 play:list，也不该让整个页面白屏
+  const [pres, hres] = await Promise.allSettled([
     playApi.adminList({ pageNum: 1, pageSize: 200 }),
     sessionApi.halls()
   ])
-  playOptions.value = pres.data.list || []
-  hallOptions.value = hres.data || []
+  playOptions.value = pres.status === 'fulfilled' ? (pres.value.data.list || []) : []
+  hallOptions.value = hres.status === 'fulfilled' ? (hres.value.data || []) : []
 }
 
 async function load() {
@@ -202,6 +204,9 @@ async function load() {
     const res = await sessionApi.adminList(query)
     rows.value = res.data.list || []
     total.value = res.data.total || 0
+  } catch (e) {
+    rows.value = []
+    total.value = 0
   } finally {
     loading.value = false
   }

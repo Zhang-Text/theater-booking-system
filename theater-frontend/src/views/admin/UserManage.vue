@@ -190,14 +190,22 @@ async function load() {
     const res = await userApi.list(query)
     rows.value = res.data.list || []
     total.value = res.data.total || 0
+  } catch (e) {
+    rows.value = []
+    total.value = 0
   } finally {
     loading.value = false
   }
 }
 
 async function loadRoles() {
-  const res = await roleApi.list()
-  roleOptions.value = res.data || []
+  try {
+    const res = await roleApi.list()
+    roleOptions.value = res.data || []
+  } catch (e) {
+    // 没有 role:list 权限时角色下拉为空，但不影响用户列表的查看
+    roleOptions.value = []
+  }
 }
 
 function search() {
@@ -227,8 +235,9 @@ function openCreate() {
 }
 
 async function openEdit(row) {
-  const res = await roleApi.list()
-  roleOptions.value = res.data || []
+  if (!roleOptions.value.length) {
+    await loadRoles()
+  }
   // 回显当前角色：用角色名反查 ID
   const ids = roleOptions.value
     .filter((r) => (row.roleNames || []).includes(r.roleName))
@@ -279,8 +288,12 @@ async function resetPwd(row) {
   } catch (e) {
     return
   }
-  await userApi.resetPassword(row.id)
-  ElMessage.success('密码已重置为 123456')
+  try {
+    await userApi.resetPassword(row.id)
+    ElMessage.success('密码已重置为 123456')
+  } catch (e) {
+    /* 提示已由拦截器弹出 */
+  }
 }
 
 async function remove(row) {
@@ -303,8 +316,7 @@ async function remove(row) {
 }
 
 onMounted(async () => {
-  await loadRoles()
-  await load()
+  await Promise.allSettled([loadRoles(), load()])
 })
 </script>
 

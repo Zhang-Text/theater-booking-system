@@ -31,15 +31,24 @@ public interface TheaterSessionSeatMapper extends BaseMapper<TheaterSessionSeat>
                  @Param("orderId") Long orderId,
                  @Param("expireTime") LocalDateTime expireTime);
 
-    /** 支付成功：把该订单锁定的座位改为已售 */
+    /**
+     * 支付成功：把该订单锁定的座位改为已售
+     */
     @Update("UPDATE theater_session_seat SET status = 2, lock_expire_time = NULL " +
             "WHERE order_id = #{orderId} AND status = 1")
     int confirmSeatsByOrder(@Param("orderId") Long orderId);
 
-    /** 取消订单 / 超时释放：把座位退回可售，并清空订单关联 */
+    /**
+     * 取消订单 / 超时释放 / 退票：把座位退回可售，并清空订单关联
+     * <p>
+     * 注意 status IN (1, 2)：
+     * 1 是「待支付锁定」，2 是「已售」。退票退的是已支付订单，
+     * 它的座位是 status = 2，如果只写 status = 1，退票就只改了订单状态、
+     * 座位永远锁死在已售，余票也不会回补 —— 这是实际踩过的坑。
+     */
     @Update("UPDATE theater_session_seat " +
             "SET status = 0, order_id = NULL, lock_expire_time = NULL " +
-            "WHERE order_id = #{orderId} AND status = 1")
+            "WHERE order_id = #{orderId} AND status IN (1, 2)")
     int releaseSeatsByOrder(@Param("orderId") Long orderId);
 
     /** 查出某订单实际锁定的座位（用于回滚 sold_seats 时确定数量） */
@@ -70,6 +79,10 @@ public interface TheaterSessionSeatMapper extends BaseMapper<TheaterSessionSeat>
     /** 统计某场次已售出的座位数（status = 2） */
     @Select("SELECT COUNT(*) FROM theater_session_seat WHERE session_id = #{sessionId} AND status = 2")
     int countSold(@Param("sessionId") Long sessionId);
+
+    /** 统计某场次不可动的座位数（锁定中 + 已售），换厅前必须为 0 */
+    @Select("SELECT COUNT(*) FROM theater_session_seat WHERE session_id = #{sessionId} AND status <> 0")
+    int countUnavailable(@Param("sessionId") Long sessionId);
 
     /** 删除某场次全部座位（删场次时连带清理） */
     @org.apache.ibatis.annotations.Delete("DELETE FROM theater_session_seat WHERE session_id = #{sessionId}")

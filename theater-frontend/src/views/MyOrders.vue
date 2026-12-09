@@ -155,6 +155,9 @@ async function load() {
     const res = await orderApi.my({ pageNum: pageNum.value, pageSize, status: status.value })
     orders.value = res.data.list || []
     total.value = res.data.total || 0
+  } catch (e) {
+    orders.value = []
+    total.value = 0
   } finally {
     loading.value = false
   }
@@ -194,8 +197,12 @@ async function cancel(o) {
   } catch (e) {
     return
   }
-  await orderApi.cancel(o.id)
-  ElMessage.success('订单已取消')
+  try {
+    await orderApi.cancel(o.id)
+    ElMessage.success('订单已取消')
+  } catch (e) {
+    /* 订单状态可能已被超时任务改变，提示已由拦截器弹出 */
+  }
   await load()
 }
 

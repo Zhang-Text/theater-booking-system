@@ -5,7 +5,7 @@
       <div class="hero-inner">
         <div class="hero-text">
           <h1>今晚，去哪里看戏？</h1>
-          <p>22 部经典剧目正在热演，在线选座，即刻入场</p>
+          <p>{{ shelfTotal > 0 ? `${shelfTotal} 部剧目正在热演` : '经典剧目轮番上演' }}，在线选座，即刻入场</p>
           <div class="search">
             <el-input
               v-model="query.keyword"
@@ -96,6 +96,8 @@ const router = useRouter()
 const loading = ref(false)
 const plays = ref([])
 const total = ref(0)
+// 上架剧目总数：只在「无筛选条件」的首次查询时记录，避免筛选后文案跟着变
+const shelfTotal = ref(0)
 
 const query = reactive({
   pageNum: 1,
@@ -137,6 +139,12 @@ async function load() {
     const res = await playApi.list(query)
     plays.value = res.data.list || []
     total.value = res.data.total || 0
+    if (!query.keyword && !query.category) {
+      shelfTotal.value = total.value
+    }
+  } catch (e) {
+    plays.value = []
+    total.value = 0
   } finally {
     loading.value = false
   }

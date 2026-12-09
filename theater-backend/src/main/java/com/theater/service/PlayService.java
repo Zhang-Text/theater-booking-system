@@ -64,16 +64,19 @@ public class PlayService {
 
     /**
      * 删除剧目（逻辑删除）
-     * 删除前必须检查是否还有在售场次 —— 否则会留下「孤儿场次」，
-     * 前台按 playId 查不到剧目，出现空指针或脏数据。
+     * <p>
+     * 删除前必须检查是否还有场次 —— 之前只校验「在售场次」，
+     * 结果把场次全部停售后就能删掉剧目，留下一批指向已删剧目的孤儿场次：
+     * 后台场次列表还能看到它，前台剧目详情却 404。
+     * 所以这里改为：只要存在任何场次（含已停售）都不允许删。
      */
     public void remove(Long id) {
         Long sessionCount = sessionMapper.selectCount(
                 Wrappers.<TheaterSession>lambdaQuery()
-                        .eq(TheaterSession::getPlayId, id)
-                        .eq(TheaterSession::getStatus, 1));
+                        .eq(TheaterSession::getPlayId, id));
         if (sessionCount != null && sessionCount > 0) {
-            throw new BusinessException("该剧目还有 " + sessionCount + " 个在售场次，请先停售场次再删除");
+            throw BusinessException.conflict(
+                    "该剧目还有 " + sessionCount + " 个场次（含已停售），请先删除场次再删除剧目");
         }
         playMapper.deleteById(id);
     }
