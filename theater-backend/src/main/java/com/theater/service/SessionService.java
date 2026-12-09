@@ -133,6 +133,9 @@ public class SessionService {
         if (hall == null) {
             throw new BusinessException("演出厅不存在");
         }
+        if (hall.getStatus() == null || hall.getStatus() != 1) {
+            throw new BusinessException("该演出厅已停用，不能排期");
+        }
         if (dto.getStartTime().isBefore(LocalDateTime.now())) {
             throw new BusinessException("开演时间不能早于当前时间");
         }
@@ -203,6 +206,9 @@ public class SessionService {
             TheaterHall hall = hallMapper.selectById(dto.getHallId());
             if (hall == null) {
                 throw new BusinessException("演出厅不存在");
+            }
+            if (hall.getStatus() == null || hall.getStatus() != 1) {
+                throw new BusinessException("该演出厅已停用，不能排期");
             }
             int unavailable = seatMapper.countUnavailable(dto.getId());
             if (unavailable > 0) {

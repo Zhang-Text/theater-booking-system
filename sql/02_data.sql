@@ -22,10 +22,11 @@ INSERT INTO sys_role (id, role_code, role_name, description) VALUES
 INSERT INTO sys_permission (id, parent_id, perm_code, perm_name, perm_type, path, sort) VALUES
 (1,  0, 'menu:dashboard', '控制台菜单',   1, '/admin/dashboard', 1),
 (2,  0, 'menu:play',      '剧目管理菜单', 1, '/admin/play',      2),
-(3,  0, 'menu:session',   '场次管理菜单', 1, '/admin/session',   3),
-(4,  0, 'menu:order',     '订单管理菜单', 1, '/admin/order',     4),
-(5,  0, 'menu:user',      '用户管理菜单', 1, '/admin/user',      5),
-(6,  0, 'menu:role',      '角色管理菜单', 1, '/admin/role',      6),
+(7,  0, 'menu:hall',      '演出厅管理菜单', 1, '/admin/hall',    3),
+(3,  0, 'menu:session',   '场次管理菜单', 1, '/admin/session',   4),
+(4,  0, 'menu:order',     '订单管理菜单', 1, '/admin/order',     5),
+(5,  0, 'menu:user',      '用户管理菜单', 1, '/admin/user',      6),
+(6,  0, 'menu:role',      '角色管理菜单', 1, '/admin/role',      7),
 
 (10, 2, 'play:list',      '查询剧目',     2, NULL, 1),
 (11, 2, 'play:add',       '新增剧目',     2, NULL, 2),
@@ -49,6 +50,11 @@ INSERT INTO sys_permission (id, parent_id, perm_code, perm_name, perm_type, path
 
 (50, 6, 'role:list',      '查询角色',     2, NULL, 1),
 (51, 6, 'role:assign',    '分配角色权限', 2, NULL, 2),
+
+(70, 7, 'hall:list',      '查询演出厅',   2, NULL, 1),
+(71, 7, 'hall:add',       '新增演出厅',   2, NULL, 2),
+(72, 7, 'hall:edit',      '编辑演出厅',   2, NULL, 3),
+(73, 7, 'hall:delete',    '删除演出厅',   2, NULL, 4),
 
 (60, 1, 'stat:view',      '查看统计数据', 2, NULL, 1);
 

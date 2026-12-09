@@ -38,6 +38,16 @@ export const uploadApi = {
   }
 }
 
+// ---------------- 演出厅 ----------------
+export const hallApi = {
+  list: () => request.get('/admin/halls'),
+  create: (data) => request.post('/admin/halls', data),
+  update: (id, data) => request.put(`/admin/halls/${id}`, data),
+  remove: (id) => request.delete(`/admin/halls/${id}`),
+  // 前台下拉用，游客可访问
+  options: () => request.get('/halls')
+}
+
 // ---------------- 场次与座位 ----------------
 export const sessionApi = {
   list: (params) => request.get('/sessions', { params }),

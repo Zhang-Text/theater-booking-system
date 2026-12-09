@@ -38,7 +38,8 @@
 
 - 控制台：今日订单 / 销售额 / 用户数 / 剧目数，近 7 天销售趋势，热销剧目 Top5
 - 剧目管理：增删改查、上下架、海报图片上传
-- 场次管理：排期、调价、停售，新增场次自动生成整场座位
+- 演出厅管理：增删改查、启用/停用，行列数决定座位数，已排过场次的厅禁止改行列
+- 场次管理：排期、调价、停售，新增场次自动生成整场座位，同厅时段冲突会被拦截
 - 订单管理：全量查询、订单详情、退票
 - 用户管理：增删改查、分配角色、重置密码、禁用账号
 - 角色权限：RBAC 权限分配（菜单 + 按钮两级）
@@ -289,6 +290,9 @@ mysql -uroot -p < 02_data.sql
 "D:\Mysql\mysql\bin\mysql.exe" -uroot -p --default-character-set=utf8mb4 < 02_data.sql
 ```
 
+> **已经建过库的旧环境**（不是全新安装）：再执行一次 `03_upgrade_hall_module.sql`，
+> 给「演出厅管理」补上菜单和 `hall:*` 权限。脚本可重复执行，不会重复插入。
+
 > 注意：Windows 命令行直接执行含中文的 SQL 时，务必加 `--default-character-set=utf8mb4`，否则会出现乱码。
 
 ### 2. 修改数据库配置
@@ -414,6 +418,16 @@ server {
 返回的相对路径（如 `/files/202612/9f8c...jpg`）直接存进 `theater_play.poster`，
 图片本身由静态资源映射 `/files/**` 提供，游客可见，不需要带 token。
 
+### 演出厅
+
+| 方法 | 路径 | 说明 | 权限 |
+|---|---|---|---|
+| GET | `/halls` | 前台下拉（只返回启用中的厅） | 公开 |
+| GET | `/admin/halls` | 后台列表（含停用，带总座位数与已排场次） | `hall:list` |
+| POST | `/admin/halls` | 新增演出厅 | `hall:add` |
+| PUT | `/admin/halls/{id}` | 修改（已排过场次的厅不允许改行列数） | `hall:edit` |
+| DELETE | `/admin/halls/{id}` | 删除（有场次时拒绝，提示改为停用） | `hall:delete` |
+
 ### 场次 / 座位
 
 | 方法 | 路径 | 说明 | 权限 |
@@ -458,7 +472,8 @@ server {
 theater-system/
 ├── sql/
 │   ├── 01_schema.sql            # 建库建表（11 张表）
-│   └── 02_data.sql              # 初始化数据（含座位与订单生成存储过程）
+│   ├── 02_data.sql              # 初始化数据（含座位与订单生成存储过程）
+│   └── 03_upgrade_hall_module.sql  # 升级脚本：给已有库补「演出厅管理」权限与菜单
 │
 ├── theater-backend/
 │   ├── pom.xml
@@ -469,7 +484,7 @@ theater-system/
 │       │   ├── annotation/       # @RequirePermission
 │       │   ├── common/           # Result / PageResult / 全局异常
 │       │   ├── config/           # MyBatis-Plus、跨域、拦截器与静态资源映射
-│       │   ├── controller/       # 7 个 RESTful 控制器（含文件上传）
+│       │   ├── controller/       # 8 个 RESTful 控制器（含文件上传、演出厅）
 │       │   ├── dto/              # 请求参数对象
 │       │   ├── entity/           # 8 个实体
 │       │   ├── mapper/           # MyBatis-Plus Mapper（含关键 SQL）

@@ -82,6 +82,7 @@ onMounted(async () => {
 const allMenus = [
   { path: '/admin/dashboard', title: '控制台', icon: 'DataLine', perm: 'stat:view' },
   { path: '/admin/play', title: '剧目管理', icon: 'Film', perm: 'play:list' },
+  { path: '/admin/hall', title: '演出厅管理', icon: 'OfficeBuilding', perm: 'hall:list' },
   { path: '/admin/session', title: '场次管理', icon: 'Calendar', perm: 'session:list' },
   { path: '/admin/order', title: '订单管理', icon: 'Tickets', perm: 'order:list' },
   { path: '/admin/user', title: '用户管理', icon: 'User', perm: 'user:list' },
