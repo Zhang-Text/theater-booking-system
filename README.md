@@ -276,24 +276,18 @@ if (!order.getUserId().equals(currentUserId)) {
 # 进入 sql 目录
 cd sql
 
-# 建库建表
-mysql -uroot -p < 01_schema.sql
-
-# 导入初始化数据（约 66 个场次、9240 个座位、1800+ 条订单）
-mysql -uroot -p < 02_data.sql
+# 一条脚本完成建库建表 + 初始化数据（约 66 个场次、9240 个座位、1800+ 条订单）
+mysql -uroot -p < theater_db.sql
 ```
 
 **Windows 下如果 `mysql` 命令不在 PATH**，用完整路径：
 
 ```cmd
-"D:\Mysql\mysql\bin\mysql.exe" -uroot -p --default-character-set=utf8mb4 < 01_schema.sql
-"D:\Mysql\mysql\bin\mysql.exe" -uroot -p --default-character-set=utf8mb4 < 02_data.sql
+"D:\Mysql\mysql\bin\mysql.exe" -uroot -p --default-character-set=utf8mb4 < theater_db.sql
 ```
 
-> **已经建过库的旧环境**（不是全新安装）：再执行一次 `03_upgrade_hall_module.sql`，
-> 给「演出厅管理」补上菜单和 `hall:*` 权限。脚本可重复执行，不会重复插入。
-
-> 注意：Windows 命令行直接执行含中文的 SQL 时，务必加 `--default-character-set=utf8mb4`，否则会出现乱码。
+> 注意：脚本会删除并重建 `theater_db`，已有数据的环境请先备份。
+> Windows 命令行直接执行含中文的 SQL 时，务必加 `--default-character-set=utf8mb4`，否则会出现乱码。
 
 ### 2. 修改数据库配置
 
@@ -471,9 +465,7 @@ server {
 ```
 theater-system/
 ├── sql/
-│   ├── 01_schema.sql            # 建库建表（11 张表）
-│   ├── 02_data.sql              # 初始化数据（含座位与订单生成存储过程）
-│   └── 03_upgrade_hall_module.sql  # 升级脚本：给已有库补「演出厅管理」权限与菜单
+│   └── theater_db.sql           # 完整数据库脚本（建库建表 11 张表 + 初始化数据）
 │
 ├── theater-backend/
 │   ├── pom.xml
@@ -585,7 +577,7 @@ MYSQL_BIN="D:/Mysql/mysql/bin/mysql.exe" python test_fixes.py
 A：`application.yml` 里的数据库密码不对，改成自己的。
 
 **Q：页面能打开但数据都是空的**
-A：后端没启动，或者 `02_data.sql` 没导入。检查 <http://localhost:8080/api/plays> 是否有返回。
+A：后端没启动，或者 `theater_db.sql` 没导入。检查 <http://localhost:8080/api/plays> 是否有返回。
 
 **Q：中文显示成乱码**
 A：导入 SQL 时漏了 `--default-character-set=utf8mb4`。重新导入即可，表结构本身是 utf8mb4。
