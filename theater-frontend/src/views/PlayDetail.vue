@@ -7,8 +7,9 @@
 
     <!-- 剧目信息 -->
     <div class="detail-head card">
-      <div class="poster" :style="{ background: posterBg }">
-        <span class="poster-char">{{ (play.title || '剧').slice(0, 1) }}</span>
+      <div class="poster" :style="play.poster ? null : { background: posterBg }">
+        <img v-if="play.poster" class="poster-img" :src="fileUrl(play.poster)" :alt="play.title" />
+        <span v-else class="poster-char">{{ (play.title || '剧').slice(0, 1) }}</span>
       </div>
 
       <div class="info">
@@ -84,6 +85,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { playApi, sessionApi } from '@/api'
+import { fileUrl } from '@/utils/image'
 
 const route = useRoute()
 const router = useRouter()
@@ -172,7 +174,15 @@ onMounted(load)
   flex-shrink: 0;
   display: grid;
   place-items: center;
+  overflow: hidden;
   box-shadow: 0 10px 26px rgba(43, 127, 255, 0.22);
+}
+
+.poster-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .poster-char {

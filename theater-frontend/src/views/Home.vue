@@ -43,8 +43,9 @@
       <!-- 列表 -->
       <div v-loading="loading" class="grid">
         <div v-for="p in plays" :key="p.id" class="play-card" @click="goDetail(p.id)">
-          <div class="poster" :style="{ background: posterBg(p) }">
-            <span class="poster-char">{{ p.title.slice(0, 1) }}</span>
+          <div class="poster" :style="p.poster ? null : { background: posterBg(p) }">
+            <img v-if="p.poster" class="poster-img" :src="fileUrl(p.poster)" :alt="p.title" />
+            <span v-else class="poster-char">{{ p.title.slice(0, 1) }}</span>
             <span class="poster-cat">{{ p.category }}</span>
             <div class="poster-mask"></div>
           </div>
@@ -91,6 +92,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { playApi } from '@/api'
+import { fileUrl } from '@/utils/image'
 
 const router = useRouter()
 const loading = ref(false)
@@ -115,7 +117,7 @@ const categories = [
   { label: '舞剧', value: '舞剧' }
 ]
 
-// 按分类给海报配不同的蓝色系渐变，避免出现紫色和橙色
+// 按分类给海报配不同的渐变色
 const gradients = {
   话剧: 'linear-gradient(140deg, #2b7fff 0%, #5aa9ff 100%)',
   音乐剧: 'linear-gradient(140deg, #1f8fd8 0%, #56c8d8 100%)',
@@ -316,6 +318,17 @@ onMounted(load)
   text-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
   z-index: 2;
   font-family: 'Songti SC', serif;
+}
+
+/* 真实海报：铺满卡片上半部分，高度由 .poster 固定，不会把卡片撑变形 */
+.poster-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  z-index: 1;
 }
 
 .poster-cat {

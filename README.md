@@ -3,8 +3,6 @@
 一个前后端分离的剧院在线购票系统，包含**观众购票端**与**运营管理后台**两套界面。
 后端基于 SpringBoot + MyBatis-Plus，实现 JWT 鉴权、RBAC 权限模型、选座下单、三层防超卖、订单快照与超时释放；前端使用 Vue3 + Element Plus。
 
-> 这个项目同时是一份可直接用来面试讲解的工程样例：每一个设计决策为什么这么做、怎么防坑，代码注释里都写清楚了。
-
 ---
 
 ## 一、技术栈
@@ -39,7 +37,7 @@
 ### 管理后台
 
 - 控制台：今日订单 / 销售额 / 用户数 / 剧目数，近 7 天销售趋势，热销剧目 Top5
-- 剧目管理：增删改查、上下架
+- 剧目管理：增删改查、上下架、海报图片上传
 - 场次管理：排期、调价、停售，新增场次自动生成整场座位
 - 订单管理：全量查询、订单详情、退票
 - 用户管理：增删改查、分配角色、重置密码、禁用账号
@@ -221,7 +219,7 @@ if (!order.getUserId().equals(currentUserId)) {
 
 - Token 只放 `userId`、`username`，**绝不放密码等敏感信息**（JWT 的 payload 只是 Base64，任何人都能解开看）
 - 服务端无状态，天然支持多实例部署
-- 已知局限：签发后无法主动作废（除非引入 Redis 黑名单），这也是面试常问的点
+- 已知局限：签发后无法主动作废，除非引入 Redis 黑名单
 
 ---
 
@@ -237,6 +235,26 @@ if (!order.getUserId().equals(currentUserId)) {
 | 分页保护 | 单页最大 500 条，防止 `pageSize=999999` 拖垮数据库 |
 | N+1 查询 | 剧目列表用标量子查询一次带出最低票价/最近场次，避免循环查库 |
 | 删除保护 | 存在任何场次（含停售）的剧目不能删；有订单的场次不能删，只能停售 |
+
+### 6. 海报上传
+
+存储方案选的是**本地磁盘 + 静态资源映射**，不依赖对象存储账号，clone 下来就能跑。
+
+链路：`el-upload`（自定义 `http-request`，复用带 token 的 axios 实例）→ `POST /upload/poster` → 落盘 `uploads/202612/uuid.jpg` → 返回 `/files/202612/uuid.jpg` → 页面 `<img src="/api/files/...">`。
+
+上传是最容易被写漏鉴权的地方，所以做了四道校验：
+
+| 层次 | 做法 |
+|---|---|
+| 登录 | `AuthInterceptor` 拦住未登录请求 |
+| 权限 | `@RequirePermission("play:add")`，普通购票用户传文件返回 403 |
+| 文件类型 | 后缀白名单（jpg/jpeg/png/webp/gif）+ Content-Type 双校验，拒绝 txt / jsp / php |
+| 文件名 | 后端用 UUID 重新生成，不信任前端传来的原始名，杜绝 `../../` 路径穿越 |
+
+两个实际踩过的坑：
+
+- 相对路径直接 `transferTo` 会以容器临时目录为基准，必须传 `getAbsoluteFile()`，否则文件存到意想不到的地方；
+- 静态资源目录不能手拼 `"file:" + path`，Windows 下的盘符和空格会 404，要用 `Paths.get(path).toUri()` 转成 `file:///D:/.../uploads/`。
 
 ---
 
@@ -303,6 +321,9 @@ java -jar target/theater-backend-1.0.0.jar
 ```
 
 也可以直接用 IDE 运行 `TheaterApplication.java`。
+
+> 上传的海报存在 `theater-backend/uploads/`（首次上传时自动创建，已加入 `.gitignore`）。
+> 想换目录就设环境变量 `UPLOAD_PATH=D:/data/uploads`，或改 `application.yml` 里的 `theater.upload.path`。
 
 ### 4. 启动前端
 
@@ -384,6 +405,15 @@ server {
 | PUT | `/admin/plays/{id}` | 修改 | `play:edit` |
 | DELETE | `/admin/plays/{id}` | 删除 | `play:delete` |
 
+### 文件上传
+
+| 方法 | 路径 | 说明 | 权限 |
+|---|---|---|---|
+| POST | `/upload/poster` | 上传剧目海报（multipart，字段名 `file`） | `play:add` |
+
+返回的相对路径（如 `/files/202612/9f8c...jpg`）直接存进 `theater_play.poster`，
+图片本身由静态资源映射 `/files/**` 提供，游客可见，不需要带 token。
+
 ### 场次 / 座位
 
 | 方法 | 路径 | 说明 | 权限 |
@@ -432,13 +462,14 @@ theater-system/
 │
 ├── theater-backend/
 │   ├── pom.xml
+│   ├── uploads/                  # 上传的海报（运行时自动创建，已 gitignore）
 │   └── src/main/
 │       ├── java/com/theater/
 │       │   ├── TheaterApplication.java
 │       │   ├── annotation/       # @RequirePermission
 │       │   ├── common/           # Result / PageResult / 全局异常
-│       │   ├── config/           # MyBatis-Plus、跨域、拦截器注册
-│       │   ├── controller/       # 6 个 RESTful 控制器
+│       │   ├── config/           # MyBatis-Plus、跨域、拦截器与静态资源映射
+│       │   ├── controller/       # 7 个 RESTful 控制器（含文件上传）
 │       │   ├── dto/              # 请求参数对象
 │       │   ├── entity/           # 8 个实体
 │       │   ├── mapper/           # MyBatis-Plus Mapper（含关键 SQL）
@@ -455,6 +486,7 @@ theater-system/
         ├── layouts/              # 用户端 / 管理端布局
         ├── router/               # 路由 + 登录/权限守卫
         ├── store/                # Pinia 用户状态
+        ├── utils/                # 图片地址拼接等工具
         └── views/                # 页面（含 admin 子目录）
 ```
 
@@ -510,7 +542,7 @@ MYSQL_BIN="D:/Mysql/mysql/bin/mysql.exe" python test_fixes.py
 回归测试结果：通过 25 项，失败 0 项
 ```
 
-### 10.3 一轮完整体检的问题清单（2026-12-09）
+### 10.3 已修复的历史缺陷
 
 | 级别 | 问题 | 影响 | 修复方式 |
 |---|---|---|---|
@@ -556,6 +588,7 @@ A：token 过期（默认 2 小时）。重新登录即可。也可以改 `appli
 - 订单超时改用延迟队列（RabbitMQ / RocketMQ），精确到秒且不占数据库
 - 选座页接入 WebSocket 实时推送座位状态
 - 增加演出厅座位分区（VIP / 普通）与差异化定价
+- 海报存储从本地磁盘换成对象存储（OSS / COS / MinIO），只需改 `UploadController` 的落盘实现，接口签名不变
 - 引入 Elasticsearch 做剧目全文检索
 
 ---

@@ -40,6 +40,10 @@ logs/
 *.pid
 *.tmp
 
+# 用户上传的海报图片，不入库不进仓库
+uploads/
+theater-backend/uploads/
+
 # ---------- 本地环境配置 ----------
 .env
 .env.local

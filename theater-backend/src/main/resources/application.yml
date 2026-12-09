@@ -24,6 +24,12 @@ spring:
     date-format: yyyy-MM-dd HH:mm:ss
     time-zone: GMT+8
     default-property-inclusion: non_null
+  servlet:
+    multipart:
+      # 海报上传：单文件 5MB 上限，单次请求 10MB（和 UploadController 的校验保持一致）
+      max-file-size: 5MB
+      max-request-size: 10MB
+      enabled: true
 
 mybatis-plus:
   configuration:
@@ -50,6 +56,11 @@ theater:
   order:
     # 下单后多少分钟未支付自动取消（秒）
     pay-timeout-seconds: 900
+  upload:
+    # 海报存储根目录，相对路径以启动目录为基准；生产环境建议改成绝对路径并挂载持久化盘
+    path: ${UPLOAD_PATH:./uploads}
+    # 对外访问前缀，UploadController 返回的 URL 和 WebMvcConfig 的静态映射都用它
+    url-prefix: /files
 
 logging:
   level:

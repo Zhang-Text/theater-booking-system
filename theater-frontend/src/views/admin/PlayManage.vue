@@ -35,7 +35,10 @@
         <el-table-column label="剧目" min-width="200">
           <template #default="{ row }">
             <div class="play-cell">
-              <div class="mini-poster">{{ row.title.slice(0, 1) }}</div>
+              <div class="mini-poster">
+                <img v-if="row.poster" :src="fileUrl(row.poster)" alt="" />
+                <template v-else>{{ row.title.slice(0, 1) }}</template>
+              </div>
               <div>
                 <div class="play-title">{{ row.title }}</div>
                 <div class="play-sub">{{ row.director || '未填导演' }}</div>
@@ -109,6 +112,34 @@
           <el-input-number v-model="form.duration" :min="10" :max="480" :step="5" />
           <span class="hint">分钟</span>
         </el-form-item>
+        <el-form-item label="海报">
+          <div class="poster-field">
+            <el-upload
+              :show-file-list="false"
+              :before-upload="beforePosterUpload"
+              :http-request="doPosterUpload"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+            >
+              <div v-loading="uploading" class="poster-box">
+                <img v-if="form.poster" :src="fileUrl(form.poster)" alt="海报" />
+                <div v-else class="poster-empty">
+                  <el-icon><Plus /></el-icon>
+                  <span>上传海报</span>
+                </div>
+              </div>
+            </el-upload>
+            <div class="poster-tip">
+              <p>竖版 3:4 效果最好，≤5MB</p>
+              <p>支持 jpg / png / webp / gif</p>
+              <p v-if="form.poster" class="poster-path" :title="form.poster">
+                已上传：{{ form.poster.split('/').pop() }}
+              </p>
+              <el-button v-if="form.poster" link type="danger" size="small" @click="form.poster = ''">
+                移除海报
+              </el-button>
+            </div>
+          </div>
+        </el-form-item>
         <el-form-item label="状态">
           <el-radio-group v-model="form.status">
             <el-radio :label="1">上架</el-radio>
@@ -131,7 +162,8 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Search, RefreshLeft } from '@element-plus/icons-vue'
-import { playApi } from '@/api'
+import { playApi, uploadApi } from '@/api'
+import { fileUrl } from '@/utils/image'
 import { useUserStore } from '@/store/user'
 
 const userStore = useUserStore()
@@ -149,6 +181,7 @@ const query = reactive({ pageNum: 1, pageSize: 10, keyword: '', category: '', st
 
 const dialogVisible = ref(false)
 const formRef = ref()
+const uploading = ref(false)
 const form = reactive({
   id: null,
   title: '',
@@ -156,6 +189,7 @@ const form = reactive({
   director: '',
   actors: '',
   duration: 120,
+  poster: '',
   description: '',
   status: 1
 })
@@ -202,6 +236,7 @@ function openCreate() {
     director: '',
     actors: '',
     duration: 120,
+    poster: '',
     description: '',
     status: 1
   })
@@ -216,10 +251,39 @@ function openEdit(row) {
     director: row.director,
     actors: row.actors,
     duration: row.duration,
+    poster: row.poster || '',
     description: row.description,
     status: row.status
   })
   dialogVisible.value = true
+}
+
+/** 选图后先在前端挡一道，省得把 10MB 的图传给后端再被拒 */
+function beforePosterUpload(file) {
+  const allow = ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
+  if (!allow.includes(file.type)) {
+    ElMessage.error('只支持 jpg / png / webp / gif 格式')
+    return false
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    ElMessage.error('图片不能超过 5MB，请压缩后再上传')
+    return false
+  }
+  return true
+}
+
+/** 自定义上传：走统一封装的 axios，自动带 token，失败提示由拦截器统一弹 */
+async function doPosterUpload(options) {
+  uploading.value = true
+  try {
+    const res = await uploadApi.poster(options.file)
+    form.poster = res.data.url
+    ElMessage.success('海报上传成功')
+  } catch (e) {
+    // 失败提示已由请求拦截器弹出，这里只保证 loading 能关掉
+  } finally {
+    uploading.value = false
+  }
 }
 
 async function save() {
@@ -236,6 +300,8 @@ async function save() {
       }
       dialogVisible.value = false
       load()
+    } catch (e) {
+      /* 保存失败提示已由请求拦截器弹出，保留对话框供修改 */
     } finally {
       saving.value = false
     }
@@ -299,6 +365,7 @@ onMounted(load)
   width: 34px;
   height: 44px;
   border-radius: 6px;
+  overflow: hidden;
   background: linear-gradient(140deg, #2b7fff, #5aa9ff);
   color: #fff;
   display: grid;
@@ -307,6 +374,13 @@ onMounted(load)
   font-weight: 700;
   flex-shrink: 0;
   font-family: 'Songti SC', serif;
+}
+
+.mini-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .play-title {
@@ -339,5 +413,75 @@ onMounted(load)
   margin-left: 8px;
   color: #93a1b4;
   font-size: 12.5px;
+}
+
+/* ---------- 海报上传 ---------- */
+.poster-field {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.poster-box {
+  width: 96px;
+  height: 128px;
+  border-radius: 8px;
+  border: 1px dashed #cdd8e6;
+  background: #f8fbff;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 0.2s, background 0.2s;
+}
+
+.poster-box:hover {
+  border-color: #2b7fff;
+  background: #f2f8ff;
+}
+
+.poster-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.poster-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: #9aabc0;
+  font-size: 12px;
+}
+
+.poster-empty .el-icon {
+  font-size: 20px;
+}
+
+.poster-tip {
+  font-size: 12px;
+  color: #9aabc0;
+  line-height: 1.7;
+  padding-top: 4px;
+}
+
+.poster-tip p {
+  margin: 0;
+}
+
+.poster-path {
+  max-width: 300px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #b8c4d4;
+}
+
+.poster-tip .el-button {
+  margin-top: 4px;
+  padding: 0;
+  height: auto;
 }
 </style>

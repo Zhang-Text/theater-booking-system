@@ -24,6 +24,20 @@ export const playApi = {
   remove: (id) => request.delete(`/admin/plays/${id}`)
 }
 
+// ---------------- 文件上传 ----------------
+export const uploadApi = {
+  /**
+   * 上传剧目海报
+   * 注意不要手动设置 Content-Type，交给浏览器/axios 自动补 boundary，
+   * 手动写 'multipart/form-data' 反而会因为缺 boundary 导致后端解析失败。
+   */
+  poster: (file) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return request.post('/upload/poster', formData, { timeout: 60000 })
+  }
+}
+
 // ---------------- 场次与座位 ----------------
 export const sessionApi = {
   list: (params) => request.get('/sessions', { params }),
